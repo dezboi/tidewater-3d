@@ -231,3 +231,95 @@ textarea { width: 100%; background: #0d131a; color: #a8d8e6; border: 1px solid r
 .chunk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 6px; }
 .chunk-pill { font-family: ui-monospace, monospace; font-size: 10px; line-height: 1.35; background: rgba(18, 26, 34, 0.85); border: 1px solid rgba(120, 145, 165, 0.22); color: #7f97ab; padding: 6px 8px; border-radius: 5px; }
 .chunk-pill.live { border-color: rgba(92, 238, 247, 0.55); color: #dff5ff; background: rgba(24, 42, 54, 0.92); }
+
+/* === MILESTONE 3: FACTIONS, NPC DIALOGUE & WIRING CIRCUIT PUZZLE === */
+.npc-quote {
+  background: rgba(10, 16, 22, 0.72);
+  border-left: 3px solid #f5b942;
+  padding: 10px 12px;
+  border-radius: 4px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  line-height: 1.48;
+  color: #e6f1f8;
+}
+.npc-rumor {
+  background: rgba(92, 238, 247, 0.08);
+  border: 1px solid rgba(92, 238, 247, 0.25);
+  padding: 8px 10px;
+  border-radius: 5px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: #a9e6f0;
+  line-height: 1.42;
+}
+.fac-bar-wrap {
+  width: 100%;
+  height: 7px;
+  background: rgba(255, 255, 255, 0.09);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-top: 5px;
+}
+.fac-bar-fill {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 0.25s ease;
+}
+.wiring-board {
+  background: #0b1117;
+  border: 1px solid rgba(92, 238, 247, 0.35);
+  border-radius: 7px;
+  padding: 12px;
+  margin: 10px 0;
+}
+.wiring-bus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+.relay-node {
+  flex: 1 1 82px;
+  background: #17222d;
+  border: 1px solid rgba(255, 92, 72, 0.55);
+  border-radius: 6px;
+  padding: 10px 8px;
+  text-align: center;
+  cursor: pointer;
+  color: #f0f6fa;
+  font-family: ui-monospace, monospace;
+  transition: all 0.15s ease;
+}
+.relay-node.on {
+  background: rgba(92, 238, 247, 0.18);
+  border-color: #5ceef7;
+  box-shadow: 0 0 12px rgba(92, 238, 247, 0.32);
+  color: #8bf7ff;
+}
+.relay-node .r-lbl { font-size: 11px; opacity: 0.75; display: block; margin-bottom: 3px; }
+.relay-node .r-st { font-size: 14px; font-weight: 800; letter-spacing: 0.05em; }
+.pill-warn {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(255, 92, 74, 0.22);
+  color: #ff8c7a;
+  border: 1px solid rgba(255, 92, 74, 0.45);
+  margin-left: 4px;
+}
+.pill-violet {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(199, 140, 255, 0.2);
+  color: #ddb8ff;
+  border: 1px solid rgba(199, 140, 255, 0.45);
+  margin-left: 4px;
+}

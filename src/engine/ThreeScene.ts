@@ -14,6 +14,7 @@ import {
 import { AtmosphereFX, createBloomSprite } from './AtmosphereFX';
 import { PlayerAnimator, type PlayerAnimMode } from './PlayerAnimator';
 import { InteriorSceneManager, type InteriorBlueprint } from './InteriorScene';
+import { LivingCity3D } from './LivingCity3D';
 
 export const TILE = 2.0;
 export const FLOOR_H = 1.9;
@@ -89,6 +90,7 @@ export class ThreeScene {
   private atmosphere: AtmosphereFX;
   private exteriorGroup = new THREE.Group();
   private doorMarkers = new Map<string, THREE.Mesh>();
+  livingCity!: LivingCity3D;
 
   mountedChunks = new Map<string, MountedChunk>();
   private lastStreamCenter = '';
@@ -175,6 +177,8 @@ export class ThreeScene {
     this.mats = createMaterialLibrary();
     this.interiors = new InteriorSceneManager(this.mats);
     this.scene.add(this.interiors.root);
+    this.livingCity = new LivingCity3D(this.mats);
+    this.exteriorGroup.add(this.livingCity.root);
 
     this.fadeSlumsMat = new THREE.MeshStandardMaterial({
       color: '#7b8b96', transparent: true, opacity: 0.22, depthWrite: false, roughness: 0.3
@@ -820,6 +824,7 @@ export class ThreeScene {
 
     // Collectible Artifacts
     for (const a of ARTIFACTS) {
+      if (a.x < 0) continue;
       const wp = this.gridToWorld(a.x, a.y, a.z);
       const grp = new THREE.Group();
       const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), this.mats.amber); gem.position.y = 0.85;
@@ -949,6 +954,9 @@ export class ThreeScene {
     shuttleLightMode: 'warm' | 'cyan';
     activeInteriorId: InteriorId | null;
     activeTargetPos: { x: number; y: number; z: number } | null;
+    solvedPanels: Set<string>;
+    liftLevel: number;
+    salvagePos: { x: number; y: number; z: number } | null;
     dt: number;
     t: number;
   }): { mounted: number; total: number; calls: number } {
@@ -956,7 +964,7 @@ export class ThreeScene {
       player, bestStreetVehicleId, bestPadShipId, onStairs, interactPulse,
       mountAnim, parkedVehicle, checkpointOpen, circuits, collectedArtifacts,
       equippedArtifacts, shuttleUpgrades, shuttleLightMode, activeInteriorId,
-      activeTargetPos, dt, t
+      activeTargetPos, solvedPanels, liftLevel, salvagePos, dt, t
     } = params;
 
     // === MILESTONE 2: WALKABLE 3D CUTAWAY INTERIOR MODE ===
@@ -1229,6 +1237,29 @@ export class ThreeScene {
       for (const c of h.consoles) {
         c.ledA.visible = Math.sin(t * 3.6 + c.phase) > 0;
         c.ledB.visible = !c.ledA.visible;
+      }
+    }
+
+    // Milestone 3 Living City simulation (traffic, tugboats, NPCs, wiring panels, rooftop lift, salvage)
+    this.livingCity.update({
+      dt,
+      t,
+      playerX: player.x,
+      playerY: player.y,
+      playerZ: player.z,
+      solvedPanels,
+      liftLevel,
+      salvagePos
+    });
+
+    // Sync locked black-market / shuttle exterior door rings
+    for (const door of INTERIOR_DOORS) {
+      const m = this.doorMarkers.get(door.id);
+      if (!m) continue;
+      if (door.requiresPanel) {
+        m.visible = solvedPanels.has(door.requiresPanel);
+      } else if (door.requiresShuttle) {
+        m.visible = bestPadShipId === 'shuttle' || bestPadShipId === 'starship';
       }
     }
 

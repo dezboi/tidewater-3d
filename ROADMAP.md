@@ -18,21 +18,26 @@
 - [x] **2.2 Walkable Nomad Shuttle Interior** (3D cutaway matching `IMG_3245`: twin cockpit expeditions, blue water cooler galley & ore refinery, lockers, warm-lit bunks, landing legs, rear cyan thrusters)
 - [x] **2.3 Shuttle Customization & Artifact Display** (5 physical 3D cabin upgrades saved in `SaveDataV1` + live 3D Artifact Display Shelf)
 
-## Milestone 3 — Living City: NPCs, Traffic, Factions & Wiring Puzzles (NEXT)
-- [ ] **3.1 Ambient Street & Harbor Traffic**
-- [ ] **3.2 Named NPCs, Dialogue & District Factions**
-- [ ] **3.3 Deeper Wall-Console & Exposed Wiring Systems**
-- [ ] **3.4 Expanded Odd Jobs & Smuggling Loop**
+## Milestone 3 — Living City: NPCs, Traffic, Factions & Wiring Puzzles ✅ COMPLETE
+- [x] **3.1 Ambient Street & Harbor Traffic** (`src/engine/LivingCity3D.ts`: autonomous hover-bikes & Bluffs hover-cars with crosswalk/player braking + brake lights, and harbor canal tugboats with wakes)
+- [x] **3.2 Named NPCs, Dialogue & 4 District Factions** (7 gritty cyberpunk NPCs including Archivist Nyx across **Tidewater Dock Union**, **Stacks Fixer Syndicate**, **Bluffs Corporate Directorate**, and **The Hollow Archivists** with soft-tension standing & rank perks)
+- [x] **3.3 Deeper Wall-Console & Exposed Wiring Systems** (traced 3D glowing wire runs + interactive 4-relay circuit panels unlocking the Bluffs Checkpoint, Sleep Pods Hydraulic Rooftop Lift, and walkable cutaway **Underground Fixer Vault**)
+- [x] **3.4 Expanded Odd Jobs & Smuggling Loop** (timed hot-food runs, fragile cargo integrity, 3-stop courier chains, contraband Checkpoint scans, and physical 3D salvage pod recovery)
+
+## Milestone 3.5 — Street & Vehicular Combat (NEXT)
+- [ ] **3.5.1 On-Foot Combat & Survival** (isometric aim/fire sidearm & EMP stun-pulse, mobile auto-aim FIRE button, dodge-dash, player HP/shields, med-stims)
+- [ ] **3.5.2 Hostile Faction Threats & Patrols** (Directorate security drones when caught smuggling or hostile, alley scrap-raiders, Syndicate turf enforcers)
+- [ ] **3.5.3 Vehicular Combat & Viaduct Chases** (mounted Hover Bike/Car blasters, EMP bursts, Coastal Viaduct pursuit skirmishes, Tidewater Garage hull repairs)
 
 ## Milestone 4 — Playable Off-World Biomes & Active Mining
 - [ ] **4.1 Playable Off-World Mini-Maps**
 - [ ] **4.2 Active Mining & Scanning Gameplay**
-- [ ] **4.3 Environmental Hazards & Ancient Ruins**
+- [ ] **4.3 Environmental Hazards, Ruin Defense Turrets & Ancient Ruins**
 
 ## Milestone 5 — City Expansion, Modular Building & Interplanetary Arc
 - [ ] **5.1 Expanded City Districts & Chunk Streaming**
 - [ ] **5.2 Optional Modular Building / Outpost Customization**
-- [ ] **5.3 Interplanetary Ship Outfitting & Mystery Finale**
+- [ ] **5.3 Interplanetary Ship Outfitting, Ship-to-Ship Battles & Mystery Finale**
 
 ## Milestone 6 — Audio, Polish & Release Prep
 - [ ] **6.1 Dynamic Adaptive Audio & Ambient Soundscape**

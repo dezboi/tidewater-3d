@@ -18,13 +18,22 @@ import {
   ARTIFACTS,
   DINER_RUMORS,
   EXPEDITIONS,
+  FACTIONS,
   INTERIOR_DOORS,
   JOB_TEMPLATES,
+  NPCS,
   ORES,
+  ROOFTOP_LIFT,
   SHUTTLE_UPGRADES,
   VEHICLES,
+  WIRING_PANELS,
+  getFactionRank,
+  type FactionId,
   type InteriorDoorDef,
-  type InteriorId
+  type InteriorId,
+  type JobDef,
+  type NpcDef,
+  type WiringPanelDef
 } from './game/GameData';
 
 const world = loadWorldFromChunks(WORLD_CHUNKS);
@@ -60,6 +69,9 @@ interface RuntimeState {
   shuttleUpgrades: Set<string>;
   shuttleLightMode: 'warm' | 'cyan';
   marketPrices: Record<string, number>;
+  factions: Record<FactionId, number>;
+  solvedPanels: Set<string>;
+  checkpointPass: boolean;
 }
 
 function createFreshState(): RuntimeState {
@@ -82,7 +94,10 @@ function createFreshState(): RuntimeState {
     equippedArtifacts: new Set(),
     shuttleUpgrades: new Set(),
     shuttleLightMode: 'warm',
-    marketPrices
+    marketPrices,
+    factions: { dock_union: 15, stacks_syndicate: 10, bluffs_guild: 5, archivist_order: 10 },
+    solvedPanels: new Set(),
+    checkpointPass: false
   };
 }
 
@@ -104,6 +119,29 @@ let activeInteriorId: InteriorId | null = null;
 let exteriorReturnPos: { x: number; y: number; z: number; yaw: number } | null = null;
 let noodleBoostTimer = 0;
 let rumorIdx = 0;
+
+// Milestone 3 — Expanded Job Mechanics, Rooftop Lift & Contraband State
+let jobTimer = 0;
+let jobIntegrity = 100;
+let jobStopIndex = 0;
+let salvageCollected = false;
+let smuggleScanCooldown = 0;
+let fragileBumpCooldown = 0;
+let liftLevel = 0;
+let liftAnim: { fromZ: number; toZ: number; t: number; duration: number } | null = null;
+
+function adjustFactionRep(factionId: FactionId, delta: number, quiet = false): void {
+  const prev = state.factions[factionId] ?? 0;
+  const next = Math.max(-25, Math.min(100, prev + delta));
+  state.factions[factionId] = next;
+  if (!quiet && delta !== 0) {
+    const f = FACTIONS.find(x => x.id === factionId);
+    const prevRank = getFactionRank(prev);
+    const nextRank = getFactionRank(next);
+    const rankNote = prevRank !== nextRank ? ` → Rank: ${nextRank}!` : '';
+    toast(`${delta > 0 ? '▲' : '▼'} ${f?.shortName ?? factionId} ${delta > 0 ? '+' : ''}${delta} (${next})${rankNote}`);
+  }
+}
 
 function getBestStreetVehicle() {
   if (state.ownedVehicles.has(state.activeStreetVehicleId)) {
@@ -132,9 +170,22 @@ function getHighestVehicle() {
 function isCheckpointOpen(): boolean {
   return (
     state.circuits.checkpoint ||
+    state.solvedPanels.has('panel_checkpoint_relay') ||
+    state.checkpointPass ||
+    (state.factions.bluffs_guild ?? 0) >= 50 ||
     state.ownedVehicles.has('hover_car') ||
     state.ownedVehicles.has('shuttle') ||
     state.ownedVehicles.has('starship')
+  );
+}
+
+function isSmuggleProtected(): boolean {
+  return (
+    state.solvedPanels.has('panel_checkpoint_relay') ||
+    state.checkpointPass ||
+    (state.factions.bluffs_guild ?? 0) >= 50 ||
+    (state.factions.stacks_syndicate ?? 0) >= 80 ||
+    state.equippedArtifacts.has('signal_scrambler')
   );
 }
 
@@ -157,8 +208,17 @@ function getSpeedMult(): number {
   return m;
 }
 
-function getPayMult(): number {
+function getPayMult(job?: JobDef): number {
   let m = state.shuttleUpgrades.has('hydro_planter') ? 1.12 : 1.0;
+  const dockRep = state.factions.dock_union ?? 0;
+  if (dockRep >= 80) m *= 1.25;
+  else if (dockRep >= 50) m *= 1.15;
+  if (job?.kind === 'smuggle') {
+    const synRep = state.factions.stacks_syndicate ?? 0;
+    if (synRep >= 80) m *= 1.3;
+    else if (synRep >= 50) m *= 1.2;
+  }
+  if ((state.factions.archivist_order ?? 0) >= 50) m *= 1.1;
   for (const id of state.equippedArtifacts) {
     const a = ARTIFACTS.find(x => x.id === id);
     if (a?.buff.payMult) m *= a.buff.payMult;
@@ -167,12 +227,41 @@ function getPayMult(): number {
 }
 
 function getSellMultBonus(): number {
-  let m = 1.0;
+  let m = (state.factions.bluffs_guild ?? 0) >= 80 ? 1.18 : 1.0;
   for (const id of state.equippedArtifacts) {
     const a = ARTIFACTS.find(x => x.id === id);
     if (a?.buff.sellMult) m *= a.buff.sellMult;
   }
   return m;
+}
+
+function acceptJob(jobId: string): void {
+  const job = JOB_TEMPLATES.find(j => j.id === jobId);
+  if (!job) return;
+  state.activeJobId = job.id;
+  jobTimer = job.kind === 'timed' ? (job.timeLimitSec ?? 48) : 0;
+  jobIntegrity = 100;
+  jobStopIndex = 0;
+  salvageCollected = false;
+  smuggleScanCooldown = 0;
+  toast(`📋 Contract Accepted: "${job.title}"${job.kind === 'timed' ? ` — ⏱ ${jobTimer}s heat bonus!` : job.kind === 'fragile' ? ' — 💎 Keep cargo pristine!' : job.kind === 'salvage' ? ' — 📦 Recover salvage pod first!' : job.kind === 'smuggle' ? ' — ⚠ Watch Bluffs Checkpoint scans!' : ''}`);
+  autoSave();
+  updateHUD();
+}
+
+function getActiveJobWaypoint(): { x: number; y: number; z: number; label: string } | null {
+  const job = JOB_TEMPLATES.find(j => j.id === state.activeJobId);
+  if (!job) return null;
+  if (job.kind === 'salvage' && job.salvagePos && !salvageCollected) {
+    return { x: job.salvagePos.x - 0.5, y: job.salvagePos.y - 0.5, z: job.salvagePos.z, label: job.salvagePos.label };
+  }
+  if (job.kind === 'chain' && job.stops && job.stops[jobStopIndex]) {
+    const stop = job.stops[jobStopIndex];
+    const tm = world.terminals.find(t => t.id === stop.targetTerminal);
+    if (tm) return { x: tm.x, y: tm.y, z: tm.z, label: stop.name };
+  }
+  const tm = world.terminals.find(t => t.id === job.targetTerminal);
+  return tm ? { x: tm.x, y: tm.y, z: tm.z, label: job.toName } : null;
 }
 
 function getMineBonus(): number {
@@ -288,7 +377,10 @@ function snapshotState(label: string): SaveDataV1 {
     equippedArtifacts: Array.from(state.equippedArtifacts),
     shuttleUpgrades: Array.from(state.shuttleUpgrades),
     shuttleLightMode: state.shuttleLightMode,
-    marketPrices: { ...state.marketPrices }
+    marketPrices: { ...state.marketPrices },
+    factions: { ...state.factions },
+    solvedPanels: Array.from(state.solvedPanels),
+    checkpointPass: state.checkpointPass
   };
 }
 
@@ -340,6 +432,21 @@ function hydrateState(save: SaveDataV1): void {
   state.shuttleUpgrades = new Set(save.shuttleUpgrades || []);
   state.shuttleLightMode = save.shuttleLightMode === 'cyan' ? 'cyan' : 'warm';
   state.marketPrices = { ...state.marketPrices, ...(save.marketPrices || {}) };
+  state.factions = {
+    dock_union: 15,
+    stacks_syndicate: 10,
+    bluffs_guild: 5,
+    archivist_order: 10,
+    ...(save.factions || {})
+  };
+  state.solvedPanels = new Set(save.solvedPanels || []);
+  state.checkpointPass = !!save.checkpointPass;
+  jobTimer = 0;
+  jobIntegrity = 100;
+  jobStopIndex = 0;
+  salvageCollected = false;
+  liftAnim = null;
+  liftLevel = state.player.z >= 1.5 ? 2 : 0;
   for (const sw of world.switches) sw.on = !!save.switchStates?.[sw.id];
   mountAnim = null;
   parkVehicleBesidePlayer();
@@ -369,6 +476,10 @@ function toast(msg: string): void {
 type NearbyItem =
   | { kind: 'interior_hotspot'; id: string; label: string; obj: InteriorHotspot }
   | { kind: 'door'; id: string; label: string; obj: InteriorDoorDef }
+  | { kind: 'npc'; id: string; label: string; obj: NpcDef }
+  | { kind: 'wiring_panel'; id: string; label: string; obj: WiringPanelDef }
+  | { kind: 'rooftop_lift'; id: string; label: string }
+  | { kind: 'salvage'; id: string; label: string; job: JobDef }
   | { kind: 'terminal'; id: string; label: string; obj: (typeof world.terminals)[number] }
   | { kind: 'switch'; id: string; label: string; obj: (typeof world.switches)[number] }
   | { kind: 'ore'; id: string; label: string; obj: (typeof world.oreNodes)[number] }
@@ -388,8 +499,49 @@ function findNearest(): NearbyItem | null {
     const d = Math.hypot(state.player.x - x, state.player.y - y);
     if (d < Math.min(bestDist, radius)) { bestDist = d; best = item; }
   };
+
+  // Active Salvage Recovery Pod
+  const activeJob = JOB_TEMPLATES.find(j => j.id === state.activeJobId);
+  if (activeJob?.kind === 'salvage' && activeJob.salvagePos && !salvageCollected) {
+    const sp = activeJob.salvagePos;
+    check(sp.x, sp.y, sp.z, { kind: 'salvage', id: `salv_${activeJob.id}`, label: `[E] Recover ${sp.label}`, job: activeJob }, 2.1);
+  }
+
+  // Named 3D NPCs (Milestone 3.2)
+  for (const npc of NPCS) {
+    check(npc.x, npc.y, npc.z, { kind: 'npc', id: npc.id, label: `[E] Talk to ${npc.name} (${npc.role})`, obj: npc }, 1.75);
+  }
+
+  // Interactive Wall Power-Routing Panels (Milestone 3.3)
+  for (const p of WIRING_PANELS) {
+    const solved = state.solvedPanels.has(p.id);
+    check(
+      p.x,
+      p.y,
+      p.z,
+      { kind: 'wiring_panel', id: p.id, label: solved ? `[E] Inspect ${p.name} (ONLINE)` : `[E] Hack / Route ${p.name}`, obj: p },
+      1.75
+    );
+  }
+
+  // Sleep Pods Hydraulic Rooftop Lift (Z=0 <-> Z=2)
+  const liftPowered = state.solvedPanels.has(ROOFTOP_LIFT.panelId);
+  const atLiftLow = Math.abs(state.player.z - ROOFTOP_LIFT.zLow) <= 0.65;
+  const atLiftHigh = Math.abs(state.player.z - ROOFTOP_LIFT.zHigh) <= 0.65;
+  if (atLiftLow || atLiftHigh) {
+    const liftZ = atLiftHigh ? ROOFTOP_LIFT.zHigh : ROOFTOP_LIFT.zLow;
+    const liftLabel = !liftPowered
+      ? `[E] ${ROOFTOP_LIFT.name} (UNPOWERED — Trace Conduit to Junction Box)`
+      : atLiftHigh
+        ? `[E] Ride Rooftop Lift Down (Z=2 → Z=0)`
+        : `[E] Ride Rooftop Lift Up (Z=0 → Z=2)`;
+    check(ROOFTOP_LIFT.x, ROOFTOP_LIFT.y, liftZ, { kind: 'rooftop_lift', id: ROOFTOP_LIFT.id, label: liftLabel }, 1.65);
+  }
+
+  // Exterior Building & Vault Doorways
   for (const d of INTERIOR_DOORS) {
     if (d.requiresShuttle && !getBestPadShip()) continue;
+    if (d.requiresPanel && !state.solvedPanels.has(d.requiresPanel)) continue;
     const verb = d.theme === 'shuttle' ? 'Board' : 'Enter';
     check(d.x, d.y, d.z, { kind: 'door', id: `door_${d.id}`, label: `[E] ${verb} ${d.name}`, obj: d }, 1.65);
   }
@@ -397,6 +549,7 @@ function findNearest(): NearbyItem | null {
   for (const s of world.switches) check(s.x + 0.5, s.y + 0.5, s.z, { kind: 'switch', id: s.id, label: `[E] Toggle ${s.name}`, obj: s });
   for (const o of world.oreNodes) check(o.x + 0.5, o.y + 0.5, o.z, { kind: 'ore', id: o.id, label: `[E] Mine ${ORES.find(x => x.id === o.oreId)?.name}`, obj: o });
   for (const a of ARTIFACTS) {
+    if (a.x < 0) continue;
     if (state.collectedArtifacts.has(a.id)) continue;
     if (a.requiresCircuit && !state.circuits[a.requiresCircuit]) continue;
     check(a.x + 0.5, a.y + 0.5, a.z, { kind: 'artifact', id: a.id, label: `[E] Collect ${a.name}`, obj: a });
@@ -405,8 +558,43 @@ function findNearest(): NearbyItem | null {
 }
 
 function triggerInteract(): void {
-  if (!nearest || mountAnim) return;
+  if (!nearest || mountAnim || liftAnim) return;
   interactPulse = 1.0;
+
+  if (nearest.kind === 'salvage') {
+    salvageCollected = true;
+    toast(`📦 Recovered ${nearest.job.salvagePos?.label ?? 'Salvage Pod'}! Deliver it to ${nearest.job.toName}.`);
+    updateHUD();
+    return;
+  }
+
+  if (nearest.kind === 'npc') {
+    openNpcModal(nearest.obj);
+    return;
+  }
+
+  if (nearest.kind === 'wiring_panel') {
+    openWiringPuzzleModal(nearest.obj);
+    return;
+  }
+
+  if (nearest.kind === 'rooftop_lift') {
+    if (!state.solvedPanels.has(ROOFTOP_LIFT.panelId)) {
+      toast('⚡ Hydraulic Lift has no power! Follow the orange conduit east to the Sleep Pods Junction Box.');
+      return;
+    }
+    if (state.player.mounted) {
+      toast('Dismount your vehicle [F] before riding the rooftop lift.');
+      return;
+    }
+    const goingUp = state.player.z < 1.0;
+    const targetZ = goingUp ? ROOFTOP_LIFT.zHigh : ROOFTOP_LIFT.zLow;
+    state.player.x = ROOFTOP_LIFT.x;
+    state.player.y = ROOFTOP_LIFT.y;
+    liftAnim = { fromZ: state.player.z, toZ: targetZ, t: 0, duration: 0.95 };
+    toast(goingUp ? '⬆ Riding Hydraulic Lift to Tier-2 Sleep Pods Roof!' : '⬇ Lowering Hydraulic Lift to Street Level.');
+    return;
+  }
 
   if (nearest.kind === 'door') {
     enterInteriorRoom(nearest.obj.id);
@@ -444,6 +632,7 @@ function triggerInteract(): void {
     if (act === 'shuttle_cockpit') { openShuttleCockpitModal(); return; }
     if (act === 'shuttle_refinery') { openShuttleRefineryModal(); return; }
     if (act === 'shuttle_artifacts') { openShuttleArtifactsModal(); return; }
+    if (act === 'black_market_fence') { openBlackMarketModal(); return; }
     return;
   }
 
@@ -454,6 +643,8 @@ function triggerInteract(): void {
     const swB = world.switches.find(s => s.id === 'sw_checkpoint_b');
     if (swA?.on && swB?.on && !state.circuits.checkpoint) {
       state.circuits.checkpoint = true;
+      adjustFactionRep('stacks_syndicate', 10);
+      adjustFactionRep('bluffs_guild', -6);
       toast('⚡ Stella Beach Checkpoint Bypassed! The Bluffs is now open.');
     } else if (sw.circuit === 'crane') {
       state.circuits.crane = sw.on;
@@ -483,20 +674,62 @@ function triggerInteract(): void {
     const a = nearest.obj;
     state.collectedArtifacts.add(a.id);
     if (state.equippedArtifacts.size < 3) state.equippedArtifacts.add(a.id);
-    toast(`✦ Collected Artifact: ${a.name} (${a.buffText}) — Now displayed on your Shuttle shelf!`);
+    adjustFactionRep('archivist_order', 8, true);
+    toast(`✦ Collected Artifact: ${a.name} (${a.buffText}) · +8 Archivists!`);
     autoSave(); updateHUD();
     return;
   }
   if (nearest.kind === 'terminal') {
     const term = nearest.obj;
     const job = JOB_TEMPLATES.find(j => j.id === state.activeJobId);
-    if (job && job.targetTerminal === term.id) {
-      const payout = Math.round(job.reward * getPayMult());
-      state.credits += payout;
-      state.completedJobs += 1;
-      state.activeJobId = null;
-      toast(`✓ Contract Complete: "${job.title}" (+${payout} CR)`);
-      autoSave();
+    if (job) {
+      // Multi-stop courier chain check
+      if (job.kind === 'chain' && job.stops && jobStopIndex < job.stops.length - 1) {
+        const curStop = job.stops[jobStopIndex];
+        if (curStop.targetTerminal === term.id) {
+          jobStopIndex += 1;
+          const nextStop = job.stops[jobStopIndex];
+          toast(`✓ Chain Leg ${jobStopIndex}/${job.stops.length} Cleared! Next stop → ${nextStop.name}`);
+          autoSave(); updateHUD();
+          openTerminalModal(term);
+          return;
+        }
+      }
+      const readyToDeliver =
+        job.targetTerminal === term.id &&
+        (job.kind !== 'salvage' || salvageCollected) &&
+        (job.kind !== 'chain' || !job.stops || jobStopIndex >= job.stops.length - 1);
+
+      if (readyToDeliver) {
+        let bonus = 0;
+        let bonusNote = '';
+        if (job.kind === 'timed' && jobTimer > 0) {
+          bonus = job.speedBonus ?? 65;
+          bonusNote = ` (+${bonus} CR Hot-Delivery Tip!)`;
+        } else if (job.kind === 'fragile') {
+          if (jobIntegrity >= 90) {
+            bonus = job.pristineBonus ?? 85;
+            bonusNote = ` (+${bonus} CR Pristine Cargo Bonus!)`;
+          } else {
+            bonusNote = ` (Integrity ${jobIntegrity}%)`;
+          }
+        }
+        const basePay = Math.round(job.reward * getPayMult(job) * (job.kind === 'fragile' ? Math.max(0.55, jobIntegrity / 100) : 1));
+        const payout = basePay + bonus;
+        state.credits += payout;
+        state.completedJobs += 1;
+        state.activeJobId = null;
+        jobTimer = 0;
+        jobIntegrity = 100;
+        jobStopIndex = 0;
+        salvageCollected = false;
+        toast(`✓ Contract Complete: "${job.title}" (+${payout} CR)${bonusNote}`);
+        if (job.faction && job.repReward) adjustFactionRep(job.faction, job.repReward);
+        if (job.rivalFaction && job.rivalRepDelta) adjustFactionRep(job.rivalFaction, job.rivalRepDelta);
+        autoSave();
+      } else if (job.kind === 'salvage' && job.targetTerminal === term.id && !salvageCollected) {
+        toast(`📦 Retrieve the ${job.salvagePos?.label ?? 'Salvage Pod'} first (follow the golden beacon)!`);
+      }
     }
     openTerminalModal(term);
     updateHUD();
@@ -521,9 +754,17 @@ function openTerminalModal(term: (typeof world.terminals)[number]): void {
 
   const jobsHtml = JOB_TEMPLATES.filter(j => j.targetTerminal !== term.id).map(j => {
     const active = state.activeJobId === j.id;
-    const pay = Math.round(j.reward * getPayMult());
+    const pay = Math.round(j.reward * getPayMult(j));
+    const kindBadge = j.kind === 'timed' ? '<span class="pill-tag">⏱ TIMED</span>'
+      : j.kind === 'fragile' ? '<span class="pill-tag">💎 FRAGILE</span>'
+      : j.kind === 'chain' ? '<span class="pill-tag">🔗 3-STOP</span>'
+      : j.kind === 'smuggle' ? '<span class="pill-warn">⚠ CONTRABAND</span>'
+      : j.kind === 'salvage' ? '<span class="pill-violet">📦 SALVAGE</span>' : '';
+    const fac = j.faction ? FACTIONS.find(f => f.id === j.faction) : null;
+    const facNote = fac ? ` · ${fac.shortName} +${j.repReward ?? 8}` : '';
+    const rivalNote = j.rivalFaction ? ` / ${FACTIONS.find(f => f.id === j.rivalFaction)?.shortName} ${j.rivalRepDelta}` : '';
     return `<div class="row">
-      <div><strong>${j.title} ${j.interCity ? '<span class="pill-tag">INTER-CITY</span>' : ''}</strong><div class="sub">${j.desc} → ${j.toName} (${pay} CR)</div></div>
+      <div><strong>${j.title} ${kindBadge} ${j.interCity ? '<span class="pill-tag">INTER-CITY</span>' : ''}</strong><div class="sub">${j.desc}<br/>→ ${j.toName} (<span class="cr">${pay} CR</span>${facNote}${rivalNote})</div></div>
       <button class="btn ${active ? 'dim' : 'cyan'}" data-accept-job="${j.id}" ${active ? 'disabled' : ''}>${active ? 'Active' : 'Accept'}</button>
     </div>`;
   }).join('');
@@ -552,11 +793,11 @@ function openTerminalModal(term: (typeof world.terminals)[number]): void {
 
   modalCard.innerHTML = `
     <div class="modal-hdr">
-      <div><div class="kicker">${isVesperaSpaceport ? 'VESPERA BEACH ORBITAL SPACEPORT' : isBluffs ? 'BLUFFS NETWORK' : 'STELLA BEACH TERMINAL'}</div><div class="m-title">${term.name}</div></div>
+      <div><div class="kicker">${isVesperaSpaceport ? 'VESPERA BEACH ORBITAL SPACEPORT' : isBluffs ? 'DIRECTORATE EXCHANGE NETWORK' : 'STELLA BEACH TERMINAL'}</div><div class="m-title">${term.name}</div></div>
       <button class="close-btn" id="m-close">✕</button>
     </div>
     <div class="modal-body">
-      <div class="sec-title">CONTRACTS &amp; INTER-CITY HAULS</div>${jobsHtml}
+      <div class="sec-title">CONTRACTS, TIMED RUNS &amp; SMUGGLING</div>${jobsHtml}
       <div class="sec-title" style="margin-top:12px;">ORE &amp; REFINED INGOT MARKET ${sellMult > 1.01 ? `(+${Math.round((sellMult - 1) * 100)}% BONUS)` : ''}</div>${marketHtml}
       <div class="sec-title" style="margin-top:12px;">VEHICLE &amp; STARSHIP BAY</div>${vehHtml}
     </div>
@@ -564,7 +805,7 @@ function openTerminalModal(term: (typeof world.terminals)[number]): void {
 
   modalCard.querySelector('#m-close')!.addEventListener('click', closeModal);
   modalCard.querySelectorAll<HTMLButtonElement>('[data-accept-job]').forEach(b => {
-    b.onclick = () => { state.activeJobId = b.dataset.acceptJob!; toast('Contract accepted.'); autoSave(); updateHUD(); openTerminalModal(term); };
+    b.onclick = () => { acceptJob(b.dataset.acceptJob!); openTerminalModal(term); };
   });
   modalCard.querySelectorAll<HTMLButtonElement>('[data-sell-ore]').forEach(b => {
     b.onclick = () => {
@@ -578,6 +819,7 @@ function openTerminalModal(term: (typeof world.terminals)[number]): void {
       state.ores[id] = 0;
       state.refinedOres[id] = 0;
       state.credits += gain;
+      if (isBluffs && gain >= 120) adjustFactionRep('bluffs_guild', 4, true);
       toast(`Sold ${rawQty} raw + ${refQty} refined ${id} for +${gain} CR`);
       autoSave(); updateHUD(); openTerminalModal(term);
     };
@@ -593,6 +835,341 @@ function openTerminalModal(term: (typeof world.terminals)[number]): void {
       }
       toast(`★ Purchased ${v.name}!${v.mode === 'pad' ? ' Docked on Vespera Orbital Launch Apron — walk over or tap Board Nomad Shuttle!' : ' Parked beside you — press [F] to board!'}`);
       autoSave(); updateHUD(); openTerminalModal(term);
+    };
+  });
+  modalBackdrop.classList.add('open');
+}
+
+// ============================================================================
+// MILESTONE 3.2 — GRITTY CYBERPUNK NPC DIALOGUE & 4-FACTION INTEL MODALS
+// ============================================================================
+function openFactionsModal(): void {
+  modalCard.className = 'modal-card modal-slums';
+  const facHtml = FACTIONS.map(f => {
+    const rep = state.factions[f.id] ?? 0;
+    const rank = getFactionRank(rep);
+    const pct = Math.max(0, Math.min(100, rep));
+    return `<div class="row" style="flex-direction:column;align-items:stretch;gap:4px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong style="color:${f.color};">${f.name}</strong>
+        <span class="pill-tag">${rank.toUpperCase()} (${rep}/100)</span>
+      </div>
+      <div class="fac-bar-wrap"><div class="fac-bar-fill" style="width:${pct}%;background:${f.color};"></div></div>
+      <div class="sub">${f.perkTrusted}<br/>${f.perkAlly}</div>
+    </div>`;
+  }).join('');
+
+  const circuitsHtml = WIRING_PANELS.map(p => {
+    const solved = state.solvedPanels.has(p.id);
+    return `<div class="row">
+      <div><strong>${p.name}</strong> ${solved ? '<span class="pill-tag">ROUTED / ONLINE</span>' : '<span class="pill-warn">LOCKED</span>'}<div class="sub">${p.unlockDesc}</div></div>
+      <button class="btn ${solved ? 'dim' : 'cyan'}" data-jump-panel="${p.id}">Locate</button>
+    </div>`;
+  }).join('');
+
+  modalCard.innerHTML = `
+    <div class="modal-hdr">
+      <div><div class="kicker">MILESTONE 3 · SOFT-TENSION STANDING &amp; GRID INTEL</div><div class="m-title">District Factions &amp; Exposed Wiring Grid</div></div>
+      <button class="close-btn" id="m-close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="sec-title">4 DISTRICT FACTIONS (NORMAL JOBS NEUTRAL · SMUGGLING &amp; HACKS SHIFT RIVALS)</div>
+      ${facHtml}
+      <div class="sec-title" style="margin-top:12px;">EXPOSED WIRING &amp; POWER-ROUTING CIRCUITS</div>
+      ${circuitsHtml}
+      <div class="sub" style="margin-top:8px;">Bluffs Checkpoint Clearance: <strong style="color:${isCheckpointOpen() ? '#5ceef7' : '#ff8c7a'};">${isCheckpointOpen() ? 'OPEN / BYPASSED' : 'LOCKED (Hack Relay, Bribe Hale, Hit Directorate Trusted 50+, or Buy Hover Car)'}</strong></div>
+    </div>
+  `;
+
+  modalCard.querySelector('#m-close')!.addEventListener('click', closeModal);
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-jump-panel]').forEach(b => {
+    b.onclick = () => {
+      const p = WIRING_PANELS.find(x => x.id === b.dataset.jumpPanel)!;
+      teleportTo(p.x - 0.35, p.y + 0.35, p.name);
+    };
+  });
+  modalBackdrop.classList.add('open');
+}
+
+function openNpcModal(npc: NpcDef): void {
+  const fac = FACTIONS.find(f => f.id === npc.faction)!;
+  const rep = state.factions[npc.faction] ?? 0;
+  const rank = getFactionRank(rep);
+  modalCard.className = npc.faction === 'bluffs_guild' && npc.id === 'npc_aurelia' ? 'modal-card modal-bluffs' : 'modal-card modal-slums';
+
+  const offerJob = npc.offerJobId ? JOB_TEMPLATES.find(j => j.id === npc.offerJobId) : null;
+  const jobActive = offerJob && state.activeJobId === offerJob.id;
+
+  let specialHtml = '';
+  if (npc.specialAction === 'checkpoint_pass') {
+    const freeSpoof = (state.factions.stacks_syndicate ?? 0) >= 80;
+    const alreadyOpen = isCheckpointOpen();
+    specialHtml = `<div class="row">
+      <div><strong>${freeSpoof ? 'Syndicate Backchannel Pass (FREE)' : 'Grease a Quiet Transit Permit'}</strong><div class="sub">${alreadyOpen ? 'You already have Bluffs Checkpoint clearance.' : freeSpoof ? 'Fixer Syndicate Ally perk clears Hale’s scanners at zero cost.' : 'Slip Hale 180 CR under the table for permanent Bluffs Checkpoint clearance & scan immunity.'}</div></div>
+      <button class="btn ${alreadyOpen ? 'dim' : 'amber'}" id="npc-special-btn" ${alreadyOpen || (!freeSpoof && state.credits < 180) ? 'disabled' : ''}>${alreadyOpen ? 'Cleared' : freeSpoof ? 'Claim Free' : 'Bribe 180 CR'}</button>
+    </div>`;
+  } else if (npc.specialAction === 'archivist_scan') {
+    const ownedCount = state.collectedArtifacts.size;
+    const bounty = 140 + ((state.factions.archivist_order ?? 0) >= 80 ? 45 : 0);
+    specialHtml = `<div class="row">
+      <div><strong>Share Founders Relic Telemetry</strong><div class="sub">Upload scan logs from your ${ownedCount} collected artifact(s) to the Hollow Archivists (+${bounty} CR &amp; +14 Archivists). Keeps your physical relics!</div></div>
+      <button class="btn ${ownedCount > 0 ? 'cyan' : 'dim'}" id="npc-special-btn" ${ownedCount > 0 ? '' : 'disabled'}>Upload Logs</button>
+    </div>`;
+  } else if (npc.specialAction === 'noodle_boost') {
+    specialHtml = `<div class="row">
+      <div><strong>Hot Burner Broth (15 CR)</strong><div class="sub">+22% sprint &amp; bike speed for 90s — essential for Timed Hot-Food Runs.</div></div>
+      <button class="btn ${state.credits >= 15 ? 'amber' : 'dim'}" id="npc-special-btn" ${state.credits >= 15 ? '' : 'disabled'}>Buy (15 CR)</button>
+    </div>`;
+  } else if (npc.specialAction === 'dock_favor') {
+    specialHtml = `<div class="row">
+      <div><strong>Union Grease &amp; Quick Tune (25 CR)</strong><div class="sub">Boosts Dock Union standing (+8) and refreshes street sprint speed for 60s.</div></div>
+      <button class="btn ${state.credits >= 25 ? 'cyan' : 'dim'}" id="npc-special-btn" ${state.credits >= 25 ? '' : 'disabled'}>Tune (25 CR)</button>
+    </div>`;
+  } else if (npc.specialAction === 'vault_tip') {
+    const open = state.solvedPanels.has('panel_black_market');
+    specialHtml = `<div class="row">
+      <div><strong>Underground Fixer Vault Access</strong><div class="sub">${open ? 'Hatch is unbolted! Step straight down into the Fixer Vault.' : 'Hack the Crossroads Alley Security Latch (x:13, y:12) to enter Kestrel’s secret vault.'}</div></div>
+      <button class="btn ${open ? 'amber' : 'cyan'}" id="npc-special-btn">${open ? 'Enter Vault' : 'Trace Latch'}</button>
+    </div>`;
+  } else if (npc.specialAction === 'market_tip') {
+    const ownedRelics = Array.from(state.collectedArtifacts);
+    specialHtml = `<div class="row">
+      <div><strong>Corporate Relic Appraisal</strong><div class="sub">Directorate pays +35% over market for a physical artifact—at the cost of -8 Hollow Archivists standing.</div></div>
+      <button class="btn ${ownedRelics.length > 0 ? 'amber' : 'dim'}" id="npc-special-btn" ${ownedRelics.length > 0 ? '' : 'disabled'}>Sell 1 Relic (+35%)</button>
+    </div>`;
+  }
+
+  const jobHtml = offerJob ? `<div class="row">
+    <div><strong>${offerJob.title}</strong><div class="sub">${offerJob.desc}<br/>Payout: <span class="cr">${Math.round(offerJob.reward * getPayMult(offerJob))} CR</span> · ${fac.shortName} +${offerJob.repReward ?? 10}${offerJob.rivalFaction ? ` · ${FACTIONS.find(f => f.id === offerJob.rivalFaction)?.shortName} ${offerJob.rivalRepDelta}` : ''}</div></div>
+    <button class="btn ${jobActive ? 'dim' : 'cyan'}" id="npc-accept-job" ${jobActive ? 'disabled' : ''}>${jobActive ? 'Active' : 'Take Job'}</button>
+  </div>` : '';
+
+  modalCard.innerHTML = `
+    <div class="modal-hdr">
+      <div><div class="kicker" style="color:${fac.color};">${fac.name.toUpperCase()} · ${rank.toUpperCase()} (${rep}/100)</div><div class="m-title">${npc.name} — ${npc.role}</div></div>
+      <button class="close-btn" id="m-close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="npc-quote">“${npc.greeting}”</div>
+      <div class="npc-rumor"><strong>STREET INTEL:</strong> ${npc.rumor}</div>
+      ${jobHtml}
+      ${specialHtml}
+    </div>
+  `;
+
+  modalCard.querySelector('#m-close')!.addEventListener('click', closeModal);
+  const accBtn = modalCard.querySelector<HTMLButtonElement>('#npc-accept-job');
+  if (accBtn && offerJob) {
+    accBtn.onclick = () => { acceptJob(offerJob.id); closeModal(); };
+  }
+  const spBtn = modalCard.querySelector<HTMLButtonElement>('#npc-special-btn');
+  if (spBtn) {
+    spBtn.onclick = () => {
+      if (npc.specialAction === 'checkpoint_pass') {
+        const freeSpoof = (state.factions.stacks_syndicate ?? 0) >= 80;
+        if (!freeSpoof) {
+          if (state.credits < 180) return;
+          state.credits -= 180;
+        }
+        state.checkpointPass = true;
+        adjustFactionRep('bluffs_guild', 8);
+        toast('🪪 Officer Hale pocketed the grease—Bluffs Checkpoint clearance & contraband blind-eye active!');
+        autoSave(); updateHUD(); openNpcModal(npc);
+      } else if (npc.specialAction === 'archivist_scan') {
+        const bounty = 140 + ((state.factions.archivist_order ?? 0) >= 80 ? 45 : 0);
+        state.credits += bounty;
+        adjustFactionRep('archivist_order', 14);
+        toast(`✦ Archivist Nyx decoded your relic signatures (+${bounty} CR)!`);
+        autoSave(); updateHUD(); closeModal();
+      } else if (npc.specialAction === 'noodle_boost') {
+        if (state.credits < 15) return;
+        state.credits -= 15;
+        noodleBoostTimer = 90;
+        adjustFactionRep('dock_union', 4, true);
+        toast('🍜 Mama Lin’s burner broth hits hard! +22% speed for 90s.');
+        autoSave(); updateHUD(); closeModal();
+      } else if (npc.specialAction === 'dock_favor') {
+        if (state.credits < 25) return;
+        state.credits -= 25;
+        noodleBoostTimer = Math.max(noodleBoostTimer, 60);
+        adjustFactionRep('dock_union', 8);
+        toast('🔧 Dockmaster Vance tuned your rig! +22% speed for 60s.');
+        autoSave(); updateHUD(); closeModal();
+      } else if (npc.specialAction === 'vault_tip') {
+        if (state.solvedPanels.has('panel_black_market')) {
+          enterInteriorRoom('black_market');
+        } else {
+          teleportTo(13.3, 12.9, 'Crossroads Alley Security Latch');
+        }
+      } else if (npc.specialAction === 'market_tip') {
+        const firstId = Array.from(state.collectedArtifacts)[0];
+        const art = ARTIFACTS.find(a => a.id === firstId);
+        if (!art) return;
+        const pay = Math.round(art.sellValue * 1.35);
+        state.collectedArtifacts.delete(art.id);
+        state.equippedArtifacts.delete(art.id);
+        state.credits += pay;
+        adjustFactionRep('bluffs_guild', 12);
+        adjustFactionRep('archivist_order', -8);
+        toast(`💼 Broker Aurelia acquired ${art.name} for +${pay} CR!`);
+        autoSave(); updateHUD(); openNpcModal(npc);
+      }
+    };
+  }
+  modalBackdrop.classList.add('open');
+}
+
+// ============================================================================
+// MILESTONE 3.3 — INTERACTIVE 4-RELAY POWER-ROUTING CIRCUIT PUZZLE MODAL
+// ============================================================================
+function openWiringPuzzleModal(panel: WiringPanelDef): void {
+  modalCard.className = 'modal-card modal-slums';
+  const alreadySolved = state.solvedPanels.has(panel.id);
+  const relayStates: [boolean, boolean, boolean, boolean] = alreadySolved
+    ? [...panel.targetPattern]
+    : [false, false, false, false];
+  const labels = ['BUS A', 'SHUNT B', 'RELAY C', 'LOCK D'];
+
+  const renderBoard = () => {
+    const matched = relayStates.every((v, i) => v === panel.targetPattern[i]);
+    const matchCount = relayStates.filter((v, i) => v === panel.targetPattern[i]).length;
+    const pct = Math.round((matchCount / 4) * 100);
+    const nodesHtml = relayStates.map((on, i) => `
+      <button class="relay-node ${on ? 'on' : ''}" data-relay-idx="${i}" ${alreadySolved ? 'disabled' : ''}>
+        <span class="r-lbl">${labels[i]}</span>
+        <span class="r-st">${on ? 'ON ●' : 'OFF ○'}</span>
+      </button>
+    `).join('');
+
+    modalCard.innerHTML = `
+      <div class="modal-hdr">
+        <div><div class="kicker">EXPOSED WIRING · POWER-ROUTING JUNCTION</div><div class="m-title">${panel.name}</div></div>
+        <button class="close-btn" id="m-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="npc-rumor"><strong>SCHEMATIC TRACE:</strong> ${panel.schematicHint}</div>
+        <div class="wiring-board">
+          <div style="display:flex;justify-content:space-between;font-family:ui-monospace,monospace;font-size:11px;color:#8bb3c7;">
+            <span>INPUT: 120V LIVE TRUNK</span>
+            <span style="color:${matched ? '#5ceef7' : '#f5b942'};">SIGNAL ALIGNMENT: ${pct}%</span>
+          </div>
+          <div class="wiring-bus">${nodesHtml}</div>
+          <div class="sub">${panel.unlockDesc}</div>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
+          ${alreadySolved
+            ? '<span class="pill-tag">CIRCUIT ROUTED &amp; ONLINE</span>'
+            : `<button class="btn ${matched ? 'cyan' : 'dim'}" id="btn-commit-wire" ${matched ? '' : 'disabled'}>Engage Bypass Circuit</button>`}
+        </div>
+      </div>
+    `;
+
+    modalCard.querySelector('#m-close')!.addEventListener('click', closeModal);
+    modalCard.querySelectorAll<HTMLButtonElement>('[data-relay-idx]').forEach(b => {
+      b.onclick = () => {
+        const idx = Number(b.dataset.relayIdx);
+        relayStates[idx] = !relayStates[idx];
+        renderBoard();
+      };
+    });
+    const commitBtn = modalCard.querySelector<HTMLButtonElement>('#btn-commit-wire');
+    if (commitBtn) {
+      commitBtn.onclick = () => {
+        state.solvedPanels.add(panel.id);
+        if (panel.id === 'panel_checkpoint_relay') {
+          state.circuits.checkpoint = true;
+        }
+        toast(`⚡ ${panel.name} Routed! ${panel.unlockDesc}`);
+        adjustFactionRep(panel.factionReward, panel.repGain);
+        if (panel.rivalFaction && panel.rivalRepDelta) {
+          adjustFactionRep(panel.rivalFaction, panel.rivalRepDelta);
+        }
+        autoSave(); updateHUD(); closeModal();
+      };
+    }
+  };
+
+  renderBoard();
+  modalBackdrop.classList.add('open');
+}
+
+// ============================================================================
+// MILESTONE 3.3 — UNDERGROUND FIXER VAULT BLACK-MARKET FENCE MODAL
+// ============================================================================
+function openBlackMarketModal(): void {
+  modalCard.className = 'modal-card modal-slums';
+  const synRep = state.factions.stacks_syndicate ?? 0;
+  const discount = synRep >= 50 ? 0.8 : 1.0;
+  const scramOwned = state.collectedArtifacts.has('signal_scrambler');
+  const scramPrice = Math.round(420 * discount);
+  const spoofPrice = Math.round(135 * discount);
+
+  const oreRows = ORES.map(o => {
+    const raw = state.ores[o.id] ?? 0;
+    const ref = state.refinedOres[o.id] ?? 0;
+    const total = raw + ref;
+    const unitRaw = Math.round((state.marketPrices[o.id] ?? o.basePrice) * 1.28 * getSellMultBonus());
+    const unitRef = Math.round(unitRaw * getRefineryMult());
+    return `<div class="row">
+      <div><strong>${o.name}</strong><div class="sub">Fence Raw: ${raw} (${unitRaw} CR) · Refined: ${ref} (${unitRef} CR)</div></div>
+      <button class="btn ${total > 0 ? 'amber' : 'dim'}" data-bm-sell="${o.id}" ${total > 0 ? '' : 'disabled'}>Fence All (+28%)</button>
+    </div>`;
+  }).join('');
+
+  modalCard.innerHTML = `
+    <div class="modal-hdr">
+      <div><div class="kicker">UNDERGROUND FIXER VAULT · STACKS SYNDICATE (${synRep}/100)</div><div class="m-title">Black-Market Fence &amp; Illicit Gear</div></div>
+      <button class="close-btn" id="m-close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="sec-title">ILLICIT HARDWARE ${discount < 1 ? '(TRUSTED -20% DISCOUNT ACTIVE)' : ''}</div>
+      <div class="row">
+        <div><strong>✦ Syndicate Signal Scrambler (Relic)</strong><div class="sub">Cloaks Bluffs Checkpoint contraband scans &amp; adds +18% contract payout. Displays on your Shuttle shelf!</div></div>
+        <button class="btn ${scramOwned ? 'dim' : state.credits >= scramPrice ? 'amber' : 'dim'}" id="bm-buy-scram" ${scramOwned || state.credits < scramPrice ? 'disabled' : ''}>${scramOwned ? 'Owned' : `${scramPrice} CR`}</button>
+      </div>
+      <div class="row">
+        <div><strong>Forged Directorate Transit Chip</strong><div class="sub">Permanently spoofs Bluffs Checkpoint laser clearance without alerting Officer Hale.</div></div>
+        <button class="btn ${state.checkpointPass ? 'dim' : state.credits >= spoofPrice ? 'cyan' : 'dim'}" id="bm-buy-spoof" ${state.checkpointPass || state.credits < spoofPrice ? 'disabled' : ''}>${state.checkpointPass ? 'Active' : `${spoofPrice} CR`}</button>
+      </div>
+      <div class="sec-title" style="margin-top:12px;">UNREGISTERED ORE FENCE (+28% PAY · -4 DIRECTORATE)</div>
+      ${oreRows}
+    </div>
+  `;
+
+  modalCard.querySelector('#m-close')!.addEventListener('click', closeModal);
+  modalCard.querySelector('#bm-buy-scram')?.addEventListener('click', () => {
+    if (scramOwned || state.credits < scramPrice) return;
+    state.credits -= scramPrice;
+    state.collectedArtifacts.add('signal_scrambler');
+    if (state.equippedArtifacts.size < 3) state.equippedArtifacts.add('signal_scrambler');
+    adjustFactionRep('stacks_syndicate', 10);
+    toast('✦ Acquired Syndicate Signal Scrambler! Contraband scans are now cloaked.');
+    autoSave(); updateHUD(); openBlackMarketModal();
+  });
+  modalCard.querySelector('#bm-buy-spoof')?.addEventListener('click', () => {
+    if (state.checkpointPass || state.credits < spoofPrice) return;
+    state.credits -= spoofPrice;
+    state.checkpointPass = true;
+    adjustFactionRep('stacks_syndicate', 8);
+    adjustFactionRep('bluffs_guild', -5);
+    toast('⚡ Forged Transit Chip loaded — Bluffs Checkpoint gate bypassed!');
+    autoSave(); updateHUD(); openBlackMarketModal();
+  });
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-bm-sell]').forEach(b => {
+    b.onclick = () => {
+      const id = b.dataset.bmSell!;
+      const raw = state.ores[id] ?? 0;
+      const ref = state.refinedOres[id] ?? 0;
+      const unitRaw = Math.round((state.marketPrices[id] ?? 28) * 1.28 * getSellMultBonus());
+      const unitRef = Math.round(unitRaw * getRefineryMult());
+      const gain = raw * unitRaw + ref * unitRef;
+      if (gain <= 0) return;
+      state.ores[id] = 0; state.refinedOres[id] = 0;
+      state.credits += gain;
+      adjustFactionRep('stacks_syndicate', 5, true);
+      adjustFactionRep('bluffs_guild', -4);
+      toast(`🕶 Fenced ${id} in the Fixer Vault for +${gain} CR!`);
+      autoSave(); updateHUD(); openBlackMarketModal();
     };
   });
   modalBackdrop.classList.add('open');
@@ -818,6 +1395,7 @@ function teleportTo(x: number, y: number, label: string): void {
   const wp = scene3d.gridToWorld(x - 0.5, y - 0.5, 0);
   scene3d.camState.target.set(wp.x, wp.y + 0.8, wp.z);
   toast(`Fast-traveled to ${label}. Chunks streamed dynamically!`);
+  nearest = findNearest();
   updateHUD();
   closeModal();
 }
@@ -845,21 +1423,23 @@ function openSaveModal(): void {
 
   modalCard.innerHTML = `
     <div class="modal-hdr">
-      <div><div class="kicker">MILESTONE 2 · WALKABLE INTERIORS &amp; SHUTTLE HOME</div><div class="m-title">Save / Load, Fast Travel &amp; Interiors</div></div>
+      <div><div class="kicker">MILESTONE 3 · LIVING CITY, FACTIONS &amp; WIRING</div><div class="m-title">Save / Load, Fast Travel &amp; Interiors</div></div>
       <button class="close-btn" id="m-close">✕</button>
     </div>
     <div class="modal-body">
-      <div class="sec-title">WALKABLE 3D CUTAWAY INTERIORS (MILESTONE 2)</div>
+      <div class="sec-title">WALKABLE 3D CUTAWAY INTERIORS</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">
         <button class="btn cyan" id="int-garage">Tidewater Garage</button>
         <button class="btn cyan" id="int-pod">Sleep Pod #04</button>
         <button class="btn cyan" id="int-diner">Noodle Diner</button>
         <button class="btn cyan" id="int-bluffs">Bluffs Exchange</button>
         <button class="btn amber" id="int-shuttle">Nomad Shuttle Cabin</button>
+        <button class="btn ${state.solvedPanels.has('panel_black_market') ? 'amber' : 'dim'}" id="int-vault" ${state.solvedPanels.has('panel_black_market') ? '' : 'disabled'}>Fixer Vault ${state.solvedPanels.has('panel_black_market') ? '' : '(Locked)'}</button>
       </div>
       <div class="sec-title">QUICK TRAVEL &amp; SANDBOX TEST CONTROLS</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">
         <button class="btn cyan" id="tp-stella">Stella Beach Docks</button>
+        <button class="btn cyan" id="tp-crossroads">Crossroads &amp; Checkpoint</button>
         <button class="btn cyan" id="tp-viaduct">Coastal Viaduct Mid-Bay</button>
         <button class="btn cyan" id="tp-vespera">Vespera Boardwalk</button>
         <button class="btn amber" id="tp-spaceport">Vespera Spaceport</button>
@@ -885,8 +1465,12 @@ function openSaveModal(): void {
   modalCard.querySelector('#int-diner')!.addEventListener('click', () => enterInteriorRoom('noodle_diner'));
   modalCard.querySelector('#int-bluffs')!.addEventListener('click', () => enterInteriorRoom('bluffs_exchange'));
   modalCard.querySelector('#int-shuttle')!.addEventListener('click', () => enterInteriorRoom('nomad_shuttle'));
+  modalCard.querySelector('#int-vault')?.addEventListener('click', () => {
+    if (state.solvedPanels.has('panel_black_market')) enterInteriorRoom('black_market');
+  });
 
   modalCard.querySelector('#tp-stella')!.addEventListener('click', () => teleportTo(3.4, 10.4, 'Stella Beach — Tidewater Docks'));
+  modalCard.querySelector('#tp-crossroads')!.addEventListener('click', () => teleportTo(10.8, 9.6, 'Stella Beach — Crossroads & Checkpoint'));
   modalCard.querySelector('#tp-viaduct')!.addEventListener('click', () => teleportTo(35.5, 10.5, 'Coastal Viaduct — Mid-Bay Outpost'));
   modalCard.querySelector('#tp-vespera')!.addEventListener('click', () => teleportTo(58.5, 10.5, 'Vespera Beach — Boardwalk'));
   modalCard.querySelector('#tp-spaceport')!.addEventListener('click', () => teleportTo(68.5, 3.5, 'Vespera Beach — Orbital Spaceport'));
@@ -894,7 +1478,6 @@ function openSaveModal(): void {
     VEHICLES.forEach(v => state.ownedVehicles.add(v.id));
     state.activeStreetVehicleId = 'hover_car';
     state.credits += 3500;
-    // Also grant 3 sample artifacts + sample raw ores so players can immediately test the 3D Shuttle Shelf & Refinery!
     ['gyro_coil', 'cipher_key', 'void_compass'].forEach(id => {
       state.collectedArtifacts.add(id);
       if (state.equippedArtifacts.size < 3) state.equippedArtifacts.add(id);
@@ -975,16 +1558,13 @@ function drawStreamMinimap(): void {
     mapCtx.strokeRect(x + 1.5, y + 1.5, cellW - 3, cellH - 3);
   }
 
-  // Active job target dot
-  const job = JOB_TEMPLATES.find(j => j.id === state.activeJobId);
-  if (job) {
-    const tm = world.terminals.find(t => t.id === job.targetTerminal);
-    if (tm) {
-      const tx = padX + (tm.x / CHUNK_SIZE - world.minBx) * cellW;
-      const ty = padY + (tm.y / CHUNK_SIZE - world.minBy) * cellH;
-      mapCtx.fillStyle = '#f7cf63';
-      mapCtx.beginPath(); mapCtx.arc(tx, ty, 3.2, 0, Math.PI * 2); mapCtx.fill();
-    }
+  // Active job target dot (supports salvage pods, multi-stop chains, and terminals)
+  const wp = getActiveJobWaypoint();
+  if (wp) {
+    const tx = padX + ((wp.x + 0.5) / CHUNK_SIZE - world.minBx) * cellW;
+    const ty = padY + ((wp.y + 0.5) / CHUNK_SIZE - world.minBy) * cellH;
+    mapCtx.fillStyle = '#f7cf63';
+    mapCtx.beginPath(); mapCtx.arc(tx, ty, 3.2, 0, Math.PI * 2); mapCtx.fill();
   }
 
   // Player dot
@@ -1045,11 +1625,29 @@ function updateHUD(): void {
 
   const job = JOB_TEMPLATES.find(j => j.id === state.activeJobId);
   const boostTag = noodleBoostTimer > 0 ? ` <span class="pill-tag">⚡ SPEED ${Math.ceil(noodleBoostTimer)}s</span>` : '';
+  let jobExtra = '';
+  let targetLabel = job?.toName ?? '';
+  if (job) {
+    if (job.kind === 'timed') {
+      jobExtra = jobTimer > 0 ? ` <span class="pill-tag">⏱ ${Math.ceil(jobTimer)}s (+${job.speedBonus ?? 65} CR)</span>` : ' <span class="pill-warn">COLD</span>';
+    } else if (job.kind === 'fragile') {
+      jobExtra = ` <span class="${jobIntegrity >= 90 ? 'pill-tag' : 'pill-warn'}">💎 ${jobIntegrity}%</span>`;
+    } else if (job.kind === 'chain' && job.stops) {
+      jobExtra = ` <span class="pill-tag">🔗 STOP ${jobStopIndex + 1}/${job.stops.length}</span>`;
+      targetLabel = job.stops[jobStopIndex]?.name ?? job.toName;
+    } else if (job.kind === 'salvage') {
+      jobExtra = salvageCollected ? ' <span class="pill-tag">📦 RECOVERED</span>' : ' <span class="pill-violet">📦 RETRIEVE POD</span>';
+      if (!salvageCollected && job.salvagePos) targetLabel = job.salvagePos.label;
+    } else if (job.kind === 'smuggle') {
+      jobExtra = isSmuggleProtected() ? ' <span class="pill-tag">🕶 CLOAKED</span>' : ' <span class="pill-warn">⚠ CONTRABAND</span>';
+    }
+  }
+
   document.getElementById('hud-job')!.innerHTML = bp
     ? `<span class="badge">${bp.theme === 'shuttle' ? 'SHUTTLE HOME' : 'INTERIOR'}</span> <strong>${bp.title}</strong> — Walk to glowing pads &amp; press [E] (or [F] to exit)${boostTag}`
     : job
-      ? `<span class="badge">CONTRACT</span> <strong>${job.title}</strong> → ${job.toName} <span class="cr">(${Math.round(job.reward * getPayMult())} CR)</span>${boostTag}`
-      : `<span class="badge">SANDBOX</span> Enter glowing doorways or drive east to Vespera Beach Spaceport!${boostTag}`;
+      ? `<span class="badge">${job.kind === 'smuggle' ? 'SMUGGLE' : 'CONTRACT'}</span> <strong>${job.title}</strong> → ${targetLabel} <span class="cr">(${Math.round(job.reward * getPayMult(job))} CR)</span>${jobExtra}${boostTag}`
+      : `<span class="badge">SANDBOX</span> Talk to district NPCs, trace exposed wiring, or drive east to Vespera!${boostTag}`;
 
   const promptEl = document.getElementById('interact-prompt')!;
   if (nearest) { promptEl.textContent = nearest.label; promptEl.style.display = 'block'; }
@@ -1064,6 +1662,10 @@ function updateHUD(): void {
         ? (nearest.obj.theme === 'shuttle' ? 'BOARD' : 'ENTER')
         : nearest.kind === 'interior_hotspot'
           ? (nearest.obj.action === 'exit' ? 'EXIT' : 'USE')
+          : nearest.kind === 'npc' ? 'TALK'
+          : nearest.kind === 'wiring_panel' ? 'HACK'
+          : nearest.kind === 'rooftop_lift' ? 'LIFT'
+          : nearest.kind === 'salvage' ? 'GRAB'
           : nearest.kind === 'ore' ? 'MINE' : nearest.kind === 'switch' ? 'FLIP' : nearest.kind === 'artifact' ? 'GET' : 'USE')
       : 'USE';
   }
@@ -1331,6 +1933,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-mood]').forEach(btn => {
   };
 });
 document.getElementById('btn-save-ui')!.onclick = () => { closeDrawer(); openSaveModal(); };
+document.getElementById('btn-factions')!.onclick = () => { closeDrawer(); openFactionsModal(); };
 document.getElementById('btn-vespera-jump')!.onclick = () => { closeDrawer(); teleportTo(68.5, 3.5, 'Vespera Beach — Orbital Spaceport'); };
 document.getElementById('btn-board-shuttle')!.onclick = () => { closeDrawer(); enterInteriorRoom('nomad_shuttle'); };
 document.getElementById('btn-ink')!.onclick = (e) => {
@@ -1362,8 +1965,8 @@ if (existingAuto) {
   toast(`Resumed Auto-Save (${existingAuto.districtName}).`);
 } else {
   toast(autoTouch
-    ? 'Welcome to Stella Beach! Walk to glowing doorways to enter buildings, or tap RIDE to mount your bike!'
-    : 'Welcome to Stella Beach! Walk to glowing doorways & press [E] to step inside buildings, or press [F] to mount your bike!');
+    ? 'Welcome to Stella Beach! Talk to district NPCs, trace exposed wires, or tap RIDE to mount up!'
+    : 'Welcome to Stella Beach! Talk to district NPCs, trace exposed wiring panels, or press [E] at glowing doorways!');
 }
 updateHUD();
 
@@ -1379,6 +1982,35 @@ function tick(now: number): void {
   if (warnCooldown > 0) warnCooldown -= dt;
   if (interactPulse > 0) interactPulse = Math.max(0, interactPulse - dt * 2.5);
   if (noodleBoostTimer > 0) noodleBoostTimer = Math.max(0, noodleBoostTimer - dt);
+  if (smuggleScanCooldown > 0) smuggleScanCooldown -= dt;
+  if (fragileBumpCooldown > 0) fragileBumpCooldown -= dt;
+
+  // Timed Hot-Food Run live countdown
+  const activeJobNow = JOB_TEMPLATES.find(j => j.id === state.activeJobId);
+  if (activeJobNow?.kind === 'timed' && jobTimer > 0 && !modalBackdrop.classList.contains('open')) {
+    jobTimer = Math.max(0, jobTimer - dt);
+    if (jobTimer === 0) toast('⚠ Broth went lukewarm! You can still finish for base pay, minus the heat tip.');
+  }
+
+  // Hydraulic Rooftop Lift smooth Z=0 <-> Z=2 elevation animation
+  if (liftAnim) {
+    liftAnim.t += dt;
+    const p = Math.min(1, liftAnim.t / liftAnim.duration);
+    const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+    const curZ = liftAnim.fromZ + (liftAnim.toZ - liftAnim.fromZ) * eased;
+    state.player.z = curZ;
+    liftLevel = curZ;
+    if (p >= 1) {
+      state.player.z = liftAnim.toZ;
+      liftLevel = liftAnim.toZ;
+      if (liftAnim.toZ >= 2) {
+        state.player.x = 5.5;
+        state.player.y = 4.6;
+      }
+      liftAnim = null;
+      updateHUD();
+    }
+  }
 
   // Advance smooth Mount / Dismount / Hover Car Canopy sequence
   if (mountAnim) {
@@ -1395,7 +2027,6 @@ function tick(now: number): void {
         const vehY = state.player.y;
         const vehYaw = state.player.yaw;
         parkedVehicle = { id: finished.vehicleId, x: vehX, y: vehY, yaw: vehYaw };
-        // Step player smoothly onto the driver-left (+X in local vehicle coords) pavement beside the parked ride!
         const sideDist = finished.vehicleId === 'hover_car' ? 0.48 : 0.30;
         const stepX = vehX + Math.cos(vehYaw) * sideDist;
         const stepY = vehY - Math.sin(vehYaw) * sideDist;
@@ -1411,7 +2042,7 @@ function tick(now: number): void {
 
   let ix = 0, iy = 0;
   let speedScale = 1;
-  if (!modalBackdrop.classList.contains('open') && !mountAnim) {
+  if (!modalBackdrop.classList.contains('open') && !mountAnim && !liftAnim) {
     if (keys.has('w') || keys.has('arrowup')) iy -= 1;
     if (keys.has('s') || keys.has('arrowdown')) iy += 1;
     if (keys.has('a') || keys.has('arrowleft')) ix -= 1;
@@ -1425,8 +2056,6 @@ function tick(now: number): void {
 
   if (ix !== 0 || iy !== 0) {
     const l = Math.hypot(ix, iy); ix /= l; iy /= l;
-    // Isometric grid-aligned movement: snap camera azimuth to nearest 90° isometric quadrant
-    // so WASD, Arrow keys, and virtual thumbstick cardinals move dead-straight along streets & interiors!
     const snappedIsoAngle =
       Math.round((scene3d.camState.azimuth - Math.PI * 0.25) / (Math.PI * 0.5)) * (Math.PI * 0.5);
     const ca = Math.cos(snappedIsoAngle), sa = Math.sin(snappedIsoAngle);
@@ -1459,7 +2088,12 @@ function tick(now: number): void {
       } else {
         if (rz === 'checkpoint_blocked' && warnCooldown <= 0) {
           warnCooldown = 2.4;
-          toast('⛔ Stella Checkpoint Locked! Flip both Slums switches or acquire a Hover Car.');
+          toast('⛔ Bluffs Checkpoint Locked! Hack the Relay Box, bribe Officer Hale, hit Directorate Trusted (50+), or buy a Hover Car.');
+        }
+        if (activeJobNow?.kind === 'fragile' && fragileBumpCooldown <= 0 && jobIntegrity > 20) {
+          fragileBumpCooldown = 1.4;
+          jobIntegrity = Math.max(20, jobIntegrity - 12);
+          toast(`💥 Fragile cargo bumped! Integrity dropped to ${jobIntegrity}%.`);
         }
         const rx = resolveWalkableZ(world, nx, state.player.y, state.player.z, state.player.x, state.player.y, state.player.mounted, canCanal, cpOpen);
         const ry = resolveWalkableZ(world, state.player.x, ny, state.player.z, state.player.x, state.player.y, state.player.mounted, canCanal, cpOpen);
@@ -1467,6 +2101,28 @@ function tick(now: number): void {
         else if (typeof ry === 'number') { state.player.y = ny; state.player.z = ry; }
       }
       state.player.yaw = Math.atan2(wx, wy);
+
+      // Contraband Checkpoint Scanner Enforcement (Milestone 3.4)
+      if (
+        activeJobNow?.kind === 'smuggle' &&
+        !isSmuggleProtected() &&
+        smuggleScanCooldown <= 0 &&
+        state.player.x > 11.2 && state.player.x < 14.5 &&
+        state.player.y > 2.2 && state.player.y < 6.0 &&
+        state.player.z < 0.5
+      ) {
+        smuggleScanCooldown = 5.0;
+        if (state.credits >= 120) {
+          state.credits -= 120;
+          adjustFactionRep('bluffs_guild', -8);
+          toast('🚨 Directorate Checkpoint scan flagged your contraband! Paid 120 CR fine (-8 Directorate). Hack the Relay or equip a Signal Scrambler!');
+        } else {
+          state.activeJobId = null;
+          adjustFactionRep('bluffs_guild', -10);
+          toast('🚨 Contraband confiscated by Officer Hale! Hack the Relay Box or get a Signal Scrambler before crossing.');
+        }
+        autoSave(); updateHUD();
+      }
     }
   }
 
@@ -1478,8 +2134,12 @@ function tick(now: number): void {
   }
 
   const activeJob = JOB_TEMPLATES.find(j => j.id === state.activeJobId);
-  const targetTerm = activeJob ? world.terminals.find(tm => tm.id === activeJob.targetTerminal) : null;
-  const onStairs = !activeInteriorId && !state.player.mounted && !mountAnim && isOnStairTile(world, state.player.x, state.player.y, state.player.z);
+  const wpTarget = getActiveJobWaypoint();
+  const salvagePos =
+    !activeInteriorId && activeJob?.kind === 'salvage' && activeJob.salvagePos && !salvageCollected
+      ? { x: activeJob.salvagePos.x, y: activeJob.salvagePos.y, z: activeJob.salvagePos.z }
+      : null;
+  const onStairs = !activeInteriorId && !state.player.mounted && !mountAnim && !liftAnim && isOnStairTile(world, state.player.x, state.player.y, state.player.z);
 
   lastStreamStats = scene3d.syncState({
     player: state.player,
@@ -1498,7 +2158,10 @@ function tick(now: number): void {
     shuttleUpgrades: state.shuttleUpgrades,
     shuttleLightMode: state.shuttleLightMode,
     activeInteriorId,
-    activeTargetPos: targetTerm ? { x: targetTerm.x, y: targetTerm.y, z: targetTerm.z } : null,
+    activeTargetPos: wpTarget ? { x: wpTarget.x, y: wpTarget.y, z: wpTarget.z } : null,
+    solvedPanels: state.solvedPanels,
+    liftLevel,
+    salvagePos,
     dt,
     t
   });

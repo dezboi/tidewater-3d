@@ -29,6 +29,9 @@ export interface SaveDataV1 {
   refinedOres?: Record<string, number>;
   shuttleUpgrades?: string[];
   shuttleLightMode?: 'warm' | 'cyan';
+  factions?: Record<string, number>;
+  solvedPanels?: string[];
+  checkpointPass?: boolean;
 }
 
 export interface SlotSummary {

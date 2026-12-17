@@ -22,7 +22,8 @@ export type InteriorAction =
   | 'shuttle_cockpit'
   | 'shuttle_refinery'
   | 'shuttle_artifacts'
-  | 'shuttle_bunk';
+  | 'shuttle_bunk'
+  | 'black_market_fence';
 
 export interface InteriorHotspot {
   id: string;
@@ -151,6 +152,7 @@ export class InteriorSceneManager {
     else if (id === 'noodle_diner') bp = this.buildNoodleDiner();
     else if (id === 'bluffs_exchange') bp = this.buildExchangeLounge(id, 'The Bluffs Exchange', 'Stella Beach · High-Value Brokerage');
     else if (id === 'spaceport_concourse') bp = this.buildExchangeLounge(id, 'Vespera Spaceport Concourse', 'Vespera Beach · Orbital Terminal');
+    else if (id === 'black_market') bp = this.buildBlackMarketVault();
     else bp = this.buildNomadShuttle();
 
     // Add glowing floor interaction discs for every hotspot
@@ -861,5 +863,71 @@ export class InteriorSceneManager {
       const stripMat = isCyan ? this.mats.cyan : this.mats.amber;
       for (const m of this.cabinLedStrips) m.material = stripMat;
     }
+  }
+
+  // --------------------------------------------------------------------------
+  // 3.3 — UNDERGROUND FIXER VAULT (Secret Black-Market Cutaway Interior)
+  // --------------------------------------------------------------------------
+  private buildBlackMarketVault(): InteriorBlueprint {
+    this.buildCutawayRoomShell(4.8, 4.0, 2.85, this.mats.grate, this.mats.dark_steel, this.mats.amber);
+
+    // Server cipher racks along North wall with glowing cyan/amber LEDs
+    for (let i = 0; i < 3; i++) {
+      const rx = -2.8 + i * 1.45;
+      this.addBox(this.root, 0.95, 2.1, 0.72, this.mats.rust_steel, rx, 1.05, -3.42);
+      this.addBox(this.root, 0.68, 0.14, 0.08, i === 1 ? this.mats.amber : this.mats.cyan, rx, 1.65, -3.02, false);
+      this.addBox(this.root, 0.68, 0.10, 0.08, this.mats.cyan, rx, 1.25, -3.02, false);
+    }
+
+    // Neon FIXER VAULT wall sign
+    this.addBox(this.root, 2.25, 0.36, 0.1, this.mats.getSignMat('FIXER VAULT', false), 1.65, 2.32, -3.9, false);
+
+    // Contraband fence counter & glowing Signal Scrambler hologram display
+    this.addBox(this.root, 2.6, 0.88, 0.95, this.mats.container_rust, 1.6, 0.44, -2.55);
+    this.addBox(this.root, 2.66, 0.08, 1.0, this.mats.bluffs_white, 1.6, 0.9, -2.55);
+
+    const scramGeo = new THREE.OctahedronGeometry(0.28, 0);
+    const scram = new THREE.Mesh(scramGeo, this.mats.amber);
+    scram.position.set(1.6, 1.45, -2.55);
+    const scramRingGeo = new THREE.TorusGeometry(0.42, 0.035, 6, 20);
+    const scramRing = new THREE.Mesh(scramRingGeo, this.mats.cyan);
+    scramRing.position.set(1.6, 1.45, -2.55);
+    scramRing.rotation.x = Math.PI * 0.42;
+    this.root.add(scram, scramRing);
+    this.spinners.push(scram, scramRing);
+    this.disposables.push(scramGeo, scramRingGeo);
+
+    // Stacked smuggling crates along West wall
+    this.addBox(this.root, 1.05, 0.78, 1.05, this.mats.ochre, -3.95, 0.39, -0.8);
+    this.addBox(this.root, 0.92, 0.68, 0.92, this.mats.container_teal, -3.95, 0.34, 0.55);
+    this.addBox(this.root, 0.78, 0.56, 0.78, this.mats.container_rust, -3.95, 1.05, -0.75);
+
+    // Moody cyberpunk amber & cyan vault lights
+    this.addLight('#ffaa44', 3.4, 11, 1.4, 2.5, -1.8);
+    this.addLight('#4eeeff', 3.2, 11, -1.6, 2.4, -1.6);
+    this.addBloom(this.mats.glowAmberTex, 1.6, 1.45, -2.55, 2.2, 1.8, 0.52);
+    this.addBloom(this.mats.glowCyanTex, -1.4, 1.65, -3.0, 2.4, 1.5, 0.44);
+
+    // Hatch ascent pad
+    this.addBox(this.root, 1.4, 0.06, 0.95, this.mats.cyan, 0.0, 0.03, 3.4, false);
+
+    return {
+      id: 'black_market',
+      title: 'Underground Fixer Vault',
+      subtitle: 'Stella Beach · Secret Black-Market Fence',
+      theme: 'slums',
+      bgColor: '#0b0e14',
+      spawn: { x: 0.0, y: 0.85 },
+      walkBounds: { minX: -1.65, maxX: 2.05, minY: -0.95, maxY: 1.68 },
+      obstacles: [
+        { minX: 0.1, maxX: 1.65, minY: -1.6, maxY: -0.85 }, // fence counter
+        { minX: -2.4, maxX: -1.55, minY: -1.1, maxY: 0.75 } // crates
+      ],
+      hotspots: [
+        { id: 'bm_fence', x: 0.85, y: -0.45, label: '[E] Black-Market Fence & Signal Scrambler', action: 'black_market_fence', accent: 'amber' },
+        { id: 'bm_exit', x: 0.0, y: 1.55, label: '[E] Climb Hatch → Crossroads South Alley', action: 'exit', accent: 'cyan' }
+      ],
+      defaultZoom: 1.18
+    };
   }
 }

@@ -18,6 +18,7 @@ Explore multi-tiered interconnected 8×8 diorama blocks spanning weathered cyber
 | `B` | Open Manuals & Gear Library (read owned books, view moves, blueprints & arsenal) |
 | `J` | Challenge nearest patrol to a 1-on-1 Turn-Based Battle (or Spar inside the Dojo) |
 | `H` | Inject Med-Stim (+55 HP / +20 Shield) |
+| `M` | Toggle procedural Web Audio combat &amp; ambient sound (`🔊` / `🔇`) |
 | `F` | Mount / dismount street ride, enter Hover Car, or exit current interior |
 | `V` | Swap between owned street rides (Bike, Hover Bike, Hover Car) |
 | `Q` / `R` or Mouse Drag | Rotate camera (90° snap or free orbit) |

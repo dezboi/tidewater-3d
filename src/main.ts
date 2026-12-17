@@ -4,6 +4,7 @@ import { getChunkAt, isOnStairTile, loadWorldFromChunks, resolveWalkableZ } from
 import { ThreeScene, type LightingMood } from './engine/ThreeScene';
 import type { InteriorHotspot } from './engine/InteriorScene';
 import { TurnBattleArena, type BattleEnemySpec, type BattleSceneTheme } from './engine/TurnBattleArena';
+import { soundFX } from './engine/SoundEngine';
 import {
   SAVE_VERSION,
   deleteSlot,
@@ -165,9 +166,51 @@ let liftAnim: { fromZ: number; toZ: number; t: number; duration: number } | null
 const battleArena = new TurnBattleArena();
 let encounterCooldown = 15; // Calm grace period on boot; reset to 45s after every battle!
 let encounterCheckTimer = 0; // Checks once every 2.5s only while moving in danger zones (8% / 14% wanted)
+let stepSoundTimer = 0;
 let shieldRegenDelay = 0;
 let damageFlashTimer = 0;
 const damageFlashEl = document.getElementById('damage-flash')!;
+
+function syncAmbientSound(): void {
+  if (battleArena.isOpen) {
+    soundFX.setAmbientMode('battle');
+  } else if (activeInteriorId) {
+    soundFX.setAmbientMode('interior');
+  } else if (state.mood === 'rain') {
+    soundFX.setAmbientMode('outdoors_rain');
+  } else {
+    soundFX.setAmbientMode('outdoors_calm');
+  }
+}
+
+function syncSoundToggleButtons(): void {
+  const muted = soundFX.isMuted;
+  const b = document.getElementById('btn-sound');
+  if (b) {
+    b.textContent = muted ? '🔇 Muted [M]' : '🔊 Sound [M]';
+    b.classList.toggle('active', !muted);
+  }
+  const tb = document.getElementById('tbtn-sound');
+  if (tb) {
+    tb.textContent = muted ? '🔇' : '🔊';
+  }
+}
+
+function toggleSoundWithUI(): void {
+  const muted = soundFX.toggleMute();
+  syncSoundToggleButtons();
+  syncAmbientSound();
+  toast(muted ? '🔇 Audio muted (press [M] or tap 🔇 to unmute).' : '🔊 Web Audio combat & ambient sound enabled!');
+}
+
+// Automatically unlock Web Audio on the very first tap, click, or keypress (desktop & mobile)
+const unlockAudioOnce = () => {
+  soundFX.unlock();
+  syncAmbientSound();
+  syncSoundToggleButtons();
+};
+window.addEventListener('pointerdown', unlockAudioOnce, { once: true, passive: true });
+window.addEventListener('keydown', unlockAudioOnce, { once: true, passive: true });
 
 function getActiveWeapon() {
   return WEAPONS.find(w => w.id === state.activeWeaponId) ?? WEAPONS[0];
@@ -193,6 +236,7 @@ function resolveBattleThemeAndLocation(): { theme: BattleSceneTheme; locationNam
 
 function startTurnBattle(enemyDef: EnemySpawnDef | BattleEnemySpec, isSparring = false): void {
   if (battleArena.isOpen) return;
+  soundFX.unlock();
   closeModal();
   keys.clear();
   resetJoystick();
@@ -228,6 +272,8 @@ function startTurnBattle(enemyDef: EnemySpawnDef | BattleEnemySpec, isSparring =
     onFinish: (res) => {
       state.activeWeaponId = res.activeWeaponId;
       state.stims = res.stims;
+      syncSoundToggleButtons();
+      syncAmbientSound();
       if (isSparring) {
         state.hp = 100;
         state.shield = 60;
@@ -271,6 +317,7 @@ function startTurnBattle(enemyDef: EnemySpawnDef | BattleEnemySpec, isSparring =
           const unownedBp = BLUEPRINTS.find(b => !state.blueprints.has(b.id));
           if (unownedBp && Math.random() < 0.45) {
             state.blueprints.add(unownedBp.id);
+            soundFX.playCollectRelic();
             toast(`📜 Salvaged ${unownedBp.name}! Craft it at Tidewater Weapon Workshop.`);
           }
         }
@@ -335,6 +382,7 @@ function useMedStim(): void {
   state.stims -= 1;
   state.hp = Math.min(100, state.hp + 55);
   state.shield = Math.min(60, state.shield + 20);
+  soundFX.playHeal();
   toast(`✚ Med-Stim injected! HP ${Math.round(state.hp)}/100 (${state.stims} left).`);
   autoSave(); updateHUD();
 }
@@ -542,6 +590,8 @@ function enterInteriorRoom(id: InteriorId): void {
   state.player.y = bp.spawn.y;
   state.player.z = 0;
   state.player.yaw = Math.PI; // face into the room (-Z)
+  soundFX.playDoorSlide();
+  syncAmbientSound();
   closeModal();
   toast(`Entered ${bp.title}. Walk up to stations & press [E] (or tap USE).`);
   updateHUD();
@@ -552,6 +602,8 @@ function exitInteriorRoom(customDest?: { x: number; y: number; label: string }):
   const prevId = activeInteriorId;
   activeInteriorId = null;
   scene3d.exitInterior();
+  soundFX.playDoorSlide();
+  syncAmbientSound();
   if (customDest) {
     state.player.x = customDest.x;
     state.player.y = customDest.y;
@@ -832,6 +884,7 @@ function triggerInteract(): void {
   if (nearest.kind === 'blueprint') {
     const bp = nearest.obj;
     state.blueprints.add(bp.id);
+    soundFX.playCollectRelic();
     toast(`📜 Recovered ${bp.name}! Visit Tidewater Forge & Weapon Workshop to craft it.`);
     autoSave(); updateHUD();
     return;
@@ -920,10 +973,12 @@ function triggerInteract(): void {
   if (nearest.kind === 'switch') {
     const sw = nearest.obj;
     sw.on = !sw.on;
+    soundFX.playRelayToggle(sw.on);
     const swA = world.switches.find(s => s.id === 'sw_checkpoint_a');
     const swB = world.switches.find(s => s.id === 'sw_checkpoint_b');
     if (swA?.on && swB?.on && !state.circuits.checkpoint) {
       state.circuits.checkpoint = true;
+      soundFX.playCircuitSolved();
       adjustFactionRep('stacks_syndicate', 10);
       adjustFactionRep('bluffs_guild', -6);
       toast('⚡ Stella Beach Checkpoint Bypassed! The Bluffs is now open.');
@@ -947,6 +1002,7 @@ function triggerInteract(): void {
     if (qty <= 0) { toast(`Cargo hold full (${cap}/${cap})! Sell/refine ore or upgrade vehicle.`); return; }
     node.charges -= 1; node.regenTimer = 28;
     state.ores[node.oreId] = (state.ores[node.oreId] ?? 0) + qty;
+    soundFX.playMineOre();
     toast(`⛏ Mined +${qty} ${ORES.find(o => o.id === node.oreId)?.name}`);
     autoSave(); updateHUD();
     return;
@@ -955,6 +1011,7 @@ function triggerInteract(): void {
     const a = nearest.obj;
     state.collectedArtifacts.add(a.id);
     if (state.equippedArtifacts.size < 3) state.equippedArtifacts.add(a.id);
+    soundFX.playCollectRelic();
     adjustFactionRep('archivist_order', 8, true);
     toast(`✦ Collected Artifact: ${a.name} (${a.buffText}) · +8 Archivists!`);
     autoSave(); updateHUD();
@@ -1408,6 +1465,7 @@ function openWiringPuzzleModal(panel: WiringPanelDef): void {
       b.onclick = () => {
         const idx = Number(b.dataset.relayIdx);
         relayStates[idx] = !relayStates[idx];
+        soundFX.playRelayToggle(relayStates[idx]);
         renderBoard();
       };
     });
@@ -1415,6 +1473,7 @@ function openWiringPuzzleModal(panel: WiringPanelDef): void {
     if (commitBtn) {
       commitBtn.onclick = () => {
         state.solvedPanels.add(panel.id);
+        soundFX.playCircuitSolved();
         if (panel.id === 'panel_checkpoint_relay') {
           state.circuits.checkpoint = true;
         }
@@ -1836,6 +1895,7 @@ function openWorkshopModal(): void {
       consumeCraftOres(w.craftOres);
       state.ownedWeapons.add(wid);
       state.activeWeaponId = wid;
+      soundFX.playForgeCraft();
       toast(`🔥 Forged & equipped ${w.name}! Now available in your ${w.category.toUpperCase()} battle dropdown!`);
       autoSave(); updateHUD(); openWorkshopModal();
     };
@@ -1895,6 +1955,7 @@ function openDojoModal(): void {
       if (state.learnedMoves.has(mid) || state.credits < cost) return;
       state.credits -= cost;
       state.learnedMoves.add(mid);
+      soundFX.playDojoLearn();
       toast(`🥋 Mastered "${m.name}" [${m.styleName}]! Available immediately in your battle dropdown!`);
       autoSave(); updateHUD(); openDojoModal();
     };
@@ -1906,6 +1967,7 @@ function readBookAndUnlock(bookId: string): void {
   const book = BOOKS.find(b => b.id === bookId);
   if (!book) return;
   state.readBooks.add(book.id);
+  soundFX.playBookRead();
   if (book.teachesMoveId) {
     const mv = COMBAT_MOVES.find(m => m.id === book.teachesMoveId);
     state.learnedMoves.add(book.teachesMoveId);
@@ -2437,6 +2499,7 @@ function toggleMount(): void {
       t: 0,
       duration: sv.id === 'hover_car' ? 0.82 : 0.48
     };
+    soundFX.playVehicleMount(sv.id, true);
     toast(sv.id === 'hover_car' ? `Opening canopy — entering ${sv.name}…` : `Mounting ${sv.name}…`);
     updateHUD();
   } else {
@@ -2446,6 +2509,7 @@ function toggleMount(): void {
       t: 0,
       duration: sv.id === 'hover_car' ? 0.82 : 0.48
     };
+    soundFX.playVehicleMount(sv.id, false);
     toast(sv.id === 'hover_car' ? `Landing & opening canopy — exiting ${sv.name}…` : `Dismounting ${sv.name}…`);
     updateHUD();
   }
@@ -2462,6 +2526,7 @@ function cycleStreetVehicle(): void {
   const nextId = ownedStreet[(idx + 1) % ownedStreet.length];
   state.activeStreetVehicleId = nextId;
   const v = VEHICLES.find(x => x.id === nextId)!;
+  soundFX.playUiClick();
   if (!state.player.mounted) {
     parkVehicleBesidePlayer();
     toast(`Swapped parked ride to ${v.name} — tap RIDE or press [F] to ${nextId === 'hover_car' ? 'enter' : 'mount'}!`);
@@ -2474,9 +2539,11 @@ function cycleStreetVehicle(): void {
 // --- Controls (Keyboard + Unified Pointer Orbit/Pinch + Virtual Directional Thumbstick) ---
 const keys = new Set<string>();
 window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'm') { toggleSoundWithUI(); return; }
   if (battleArena.isOpen) return;
   if (modalBackdrop.classList.contains('open')) { if (e.key === 'Escape') closeModal(); return; }
-  const k = e.key.toLowerCase(); keys.add(k);
+  keys.add(k);
   if (k === 'e' || k === ' ') { e.preventDefault(); triggerInteract(); }
   else if (k === 'f') toggleMount();
   else if (k === 'v') cycleStreetVehicle();
@@ -2654,16 +2721,19 @@ document.getElementById('tbtn-mount')!.onclick = () => toggleMount();
 document.getElementById('tbtn-swap')!.onclick = () => cycleStreetVehicle();
 document.getElementById('tbtn-rot-l')!.onclick = () => { scene3d.camState.targetAzimuth -= Math.PI * 0.5; };
 document.getElementById('tbtn-rot-r')!.onclick = () => { scene3d.camState.targetAzimuth += Math.PI * 0.5; };
+document.getElementById('tbtn-sound')!.onclick = () => toggleSoundWithUI();
 document.getElementById('tbtn-save')!.onclick = () => { closeDrawer(); openSaveModal(); };
 
 document.getElementById('btn-manuals')!.onclick = () => { closeDrawer(); openManualsLibraryModal(); };
 document.getElementById('btn-duel')!.onclick = () => { closeDrawer(); triggerDuelNearest(); };
 document.getElementById('btn-stim')!.onclick = () => useMedStim();
+document.getElementById('btn-sound')!.onclick = () => toggleSoundWithUI();
 
 document.querySelectorAll<HTMLButtonElement>('[data-mood]').forEach(btn => {
   btn.onclick = () => {
     state.mood = btn.dataset.mood as LightingMood;
     scene3d.setMood(state.mood);
+    syncAmbientSound();
     document.querySelectorAll('[data-mood]').forEach(b => b.classList.toggle('active', b === btn));
   };
 });
@@ -2703,6 +2773,7 @@ if (existingAuto) {
     ? 'Welcome to Stella Beach! Visit the Weapon Workshop, Dojo & Bookstores in both cities — tap DUEL near patrols for 1v1 turn-based combat!'
     : 'Welcome to Stella Beach! Visit the Weapon Workshop, Iron Tide Dojo & Bookstores in both cities — press [B] for Manuals or [J] to duel nearby!');
 }
+syncSoundToggleButtons();
 updateHUD();
 
 // --- Main 60fps Loop ---
@@ -2805,7 +2876,13 @@ function tick(now: number): void {
   }
 
   const isMoving = ix !== 0 || iy !== 0;
+  if (stepSoundTimer > 0) stepSoundTimer -= dt;
   if (isMoving) {
+    if (!state.player.mounted && stepSoundTimer <= 0) {
+      const stairFoot = !activeInteriorId && isOnStairTile(world, state.player.x, state.player.y, state.player.z);
+      soundFX.playFootstep(stairFoot, !!activeInteriorId);
+      stepSoundTimer = 0.34;
+    }
     const l = Math.hypot(ix, iy); ix /= l; iy /= l;
     const snappedIsoAngle =
       Math.round((scene3d.camState.azimuth - Math.PI * 0.25) / (Math.PI * 0.5)) * (Math.PI * 0.5);

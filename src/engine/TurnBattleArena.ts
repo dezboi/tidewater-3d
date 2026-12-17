@@ -6,6 +6,7 @@ import {
   type WeaponDef,
   type WeaponId
 } from '../game/GameData';
+import { soundFX } from './SoundEngine';
 
 export type BattleSceneTheme = 'docks' | 'stacks' | 'viaduct' | 'bluffs' | 'vespera' | 'dojo';
 
@@ -240,6 +241,8 @@ export class TurnBattleArena {
     this.cachedBackdrop = bgCanvas;
 
     this.overlay.classList.add('open');
+    soundFX.setAmbientMode('battle');
+    soundFX.playBattleStart();
     this.setLog(
       opts.enemy.isSparring
         ? `⚔ DOJO SPARRING — ${opts.enemy.name} steps onto the mat! Pick a Move or Weapon from the category dropdowns.`
@@ -294,7 +297,10 @@ export class TurnBattleArena {
       </div>
       <div class="bh-vs">
         <div class="bh-loc">${this.opts.locationName}</div>
-        <div class="bh-turn ${this.turnPhase === 'player_input' ? 'your' : ''}">${this.turnPhase === 'player_input' ? 'YOUR TURN' : this.turnPhase === 'victory_seq' ? 'VICTORY!' : this.turnPhase === 'defeat_seq' ? 'DEFEATED' : 'COMBAT FX'}</div>
+        <div style="display:flex;align-items:center;justify-content:center;gap:6px;">
+          <div class="bh-turn ${this.turnPhase === 'player_input' ? 'your' : ''}">${this.turnPhase === 'player_input' ? 'YOUR TURN' : this.turnPhase === 'victory_seq' ? 'VICTORY!' : this.turnPhase === 'defeat_seq' ? 'DEFEATED' : 'COMBAT FX'}</div>
+          <button class="btn" id="bc-sound" style="padding:2px 6px;font-size:11px;" title="Toggle Sound [M]">${soundFX.isMuted ? '🔇' : '🔊'}</button>
+        </div>
       </div>
       <div class="bh-side right">
         <div class="bh-name">${this.opts.enemy.name} ${eStatus}</div>
@@ -302,6 +308,10 @@ export class TurnBattleArena {
         ${this.opts.enemy.maxShield > 0 ? `<div class="bh-row"><span>SHD</span><div class="bh-bar"><div class="bh-fill shd" style="width:${eShdPct}%"></div></div><strong>${Math.max(0, Math.round(this.eShd))}/${this.opts.enemy.maxShield}</strong></div>` : ''}
       </div>
     `;
+    this.hudEl.querySelector('#bc-sound')?.addEventListener('click', () => {
+      soundFX.toggleMute();
+      this.renderHudBars();
+    });
   }
 
   private renderCommandControls(): void {
@@ -382,7 +392,7 @@ export class TurnBattleArena {
 
     const bindWeapSel = (id: string) => {
       const el = this.controlsEl.querySelector<HTMLSelectElement>(id);
-      if (el) el.onchange = () => { if (el.value) { this.activeWeaponId = el.value as WeaponId; this.renderCommandControls(); } };
+      if (el) el.onchange = () => { if (el.value) { soundFX.playUiClick(); this.activeWeaponId = el.value as WeaponId; this.renderCommandControls(); } };
     };
     bindWeapSel('#sel-w-proj');
     bindWeapSel('#sel-w-ener');
@@ -390,7 +400,7 @@ export class TurnBattleArena {
 
     const bindMoveSel = (id: string) => {
       const el = this.controlsEl.querySelector<HTMLSelectElement>(id);
-      if (el) el.onchange = () => { if (el.value) { this.selectedMoveId = el.value; this.renderCommandControls(); } };
+      if (el) el.onchange = () => { if (el.value) { soundFX.playUiClick(); this.selectedMoveId = el.value; this.renderCommandControls(); } };
     };
     bindMoveSel('#sel-m-ma');
     bindMoveSel('#sel-m-sw');
@@ -427,6 +437,7 @@ export class TurnBattleArena {
     const hits = w.hits;
     for (let h = 0; h < hits; h++) {
       this.queue(0.14 + h * 0.16, () => {
+        soundFX.playWeaponFx(w.fxStyle);
         const yOff = (h - (hits - 1) * 0.5) * 20;
         const sx = this.pX + 54;
         const sy = this.pY - 58 + yOff;
@@ -517,6 +528,7 @@ export class TurnBattleArena {
 
     for (let h = 0; h < m.hits; h++) {
       this.queue(0.18 + h * 0.13, () => {
+        soundFX.playMoveFx(m.category, m.fxStyle);
         const tx = this.eX;
         const ty = this.eY - 58;
         if (isSword) {
@@ -601,6 +613,7 @@ export class TurnBattleArena {
     this.renderHudBars();
     this.renderCommandControls();
 
+    soundFX.playVehicleCannon();
     for (let h = 0; h < 2; h++) {
       this.queue(0.15 + h * 0.18, () => {
         this.beams.push({
@@ -624,6 +637,7 @@ export class TurnBattleArena {
     this.flashColor = '#5ceef7';
     this.flashAlpha = 0.55;
     this.camShake = 14;
+    soundFX.playEmp();
     this.slashes.push({
       x: (this.pX + this.eX) * 0.5, y: this.eY - 50,
       radius: 260, startAngle: 0, endAngle: Math.PI * 2,
@@ -649,6 +663,7 @@ export class TurnBattleArena {
     this.pShd = Math.min(60, this.pShd + 18);
     this.spotColor = '#5ceef7';
     this.spotIntensity = 0.55;
+    soundFX.playGuard();
     this.slashes.push({
       x: this.pX, y: this.pY - 54, radius: 74, startAngle: 0, endAngle: Math.PI * 2,
       color: '#5ceef7', accent: '#ffffff', width: 8, life: 0.45, maxLife: 0.45, tilt: 0
@@ -666,6 +681,7 @@ export class TurnBattleArena {
     this.stims -= 1;
     this.pHp = Math.min(100, this.pHp + 55);
     this.pShd = Math.min(60, this.pShd + 20);
+    soundFX.playHeal();
     this.spawnExplosion(this.pX, this.pY - 55, '#6effa6', 22, 'orb');
     this.floats.push({ x: this.pX, y: this.pY - 120, vy: -40, text: '+55 HP', color: '#6effa6', scale: 1.25, life: 1.0, maxLife: 1.0 });
     this.setLog(`✚ Injected Med-Stim! Restored +55 HP (${this.stims} remaining).`);
@@ -676,6 +692,7 @@ export class TurnBattleArena {
 
   private executeEscape(): void {
     if (this.turnPhase !== 'player_input' || !this.opts) return;
+    soundFX.playEscapeWhoosh();
     this.setLog('💨 Smoke capsule popped — disengaging cleanly back to the street!');
     this.finishBattle('escaped');
   }
@@ -684,10 +701,11 @@ export class TurnBattleArena {
     let dmg = baseDmg;
     const crit = special === 'crit' ? Math.random() < 0.42 : Math.random() < 0.14;
     if (crit) dmg = Math.round(dmg * 1.45);
+    const hitShield = this.eShd > 0 && special !== 'pierce';
     if (special === 'shred' && this.eShd > 0) dmg = Math.round(dmg * 1.4);
 
     let rem = dmg;
-    if (this.eShd > 0 && special !== 'pierce') {
+    if (hitShield) {
       const abs = Math.min(this.eShd, rem);
       this.eShd -= abs;
       rem -= abs;
@@ -696,6 +714,7 @@ export class TurnBattleArena {
     if (special === 'stun' && Math.random() < 0.72) this.eStun = Math.max(this.eStun, 1);
     if (special === 'burn') this.eBurn = 2;
 
+    soundFX.playImpact(crit, hitShield);
     this.eHitShake = 1.0;
     this.ePose = 'hurt';
     this.camShake = Math.max(this.camShake, crit ? 18 : 11);
@@ -731,6 +750,7 @@ export class TurnBattleArena {
       this.eBurn -= 1;
       const bDmg = 10;
       this.eHp = Math.max(0, this.eHp - bDmg);
+      soundFX.playImpact(false, false);
       this.spawnExplosion(this.eX, this.eY - 55, '#ff6838', 14, 'orb');
       this.floats.push({ x: this.eX, y: this.eY - 125, vy: -40, text: `🔥 -${bDmg}`, color: '#ff8844', scale: 1.05, life: 0.9, maxLife: 0.9 });
       this.renderHudBars();
@@ -747,6 +767,7 @@ export class TurnBattleArena {
 
     if (this.eStun > 0) {
       this.eStun -= 1;
+      soundFX.playRelayToggle(false);
       this.spawnExplosion(this.eX, this.eY - 60, '#5ceef7', 12, 'spark');
       this.setLog(`⚡ ${this.opts!.enemy.name} is stunned and sparks uncontrollably!`);
       this.queue(0.85, () => this.beginPlayerTurn());
@@ -768,6 +789,8 @@ export class TurnBattleArena {
     const rawDmg = Math.round(en.damage * (isHeavy ? 1.45 : 1.0) * (this.pGuard ? 0.45 : 1.0));
     this.setLog(`⚠ ${en.name} unleashes ${isHeavy ? 'Overcharged Salvo' : 'Counter-Fire'}!`);
 
+    soundFX.playEnemyAttack(en.kind);
+    soundFX.playImpact(isHeavy, this.pShd > 0);
     this.beams.push({
       x1: this.eX - 42, y1: this.eY - 58,
       x2: this.pX + 20, y2: this.pY - 58,
@@ -846,6 +869,7 @@ export class TurnBattleArena {
     // Multi-wave dramatic explosion & flying shards!
     for (let w = 0; w < 4; w++) {
       this.queue(w * 0.22, () => {
+        soundFX.playDeathExplosion(w);
         this.camShake = 18 - w * 3;
         this.slashes.push({
           x: this.eX + (Math.random() - 0.5) * 40,
@@ -860,6 +884,7 @@ export class TurnBattleArena {
       });
     }
 
+    this.queue(0.95, () => soundFX.playVictoryFanfare());
     this.queue(1.45, () => this.finishBattle('victory'));
   }
 
@@ -870,6 +895,8 @@ export class TurnBattleArena {
     this.camShake = 22;
     this.flashColor = '#ff3344';
     this.flashAlpha = 0.72;
+    soundFX.playDeathExplosion(0);
+    soundFX.playDefeatTone();
     this.setLog('🚑 Hull / Vitals critical — Emergency Holo-Evac beam engaging!');
     this.spawnExplosion(this.pX, this.pY - 55, '#ff4858', 32, 'shard');
     this.renderHudBars();

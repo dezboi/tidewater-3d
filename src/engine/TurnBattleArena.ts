@@ -171,6 +171,10 @@ export class TurnBattleArena {
   private pendingEvents: Array<{ delay: number; fn: () => void }> = [];
   private cachedBackdrop: HTMLCanvasElement | null = null;
 
+  // Top-of-screen Pulldown Menu & Submenu State
+  private openMenu: 'weapons' | 'moves' | 'tactical' | null = null;
+  private openSubmenu: string | null = null;
+
   constructor() {
     this.overlay = document.getElementById('battle-overlay')!;
     this.canvas = document.getElementById('battle-canvas') as HTMLCanvasElement;
@@ -178,6 +182,16 @@ export class TurnBattleArena {
     this.controlsEl = document.getElementById('battle-controls')!;
     this.logEl = document.getElementById('battle-log')!;
     this.hudEl = document.getElementById('battle-hud-bars')!;
+
+    // Clicking anywhere outside the top pulldown menu bar cleanly closes open pulldowns
+    this.overlay.addEventListener('pointerdown', e => {
+      if (!this.openMenu) return;
+      if (!this.controlsEl.contains(e.target as Node)) {
+        this.openMenu = null;
+        this.openSubmenu = null;
+        this.renderCommandControls();
+      }
+    });
   }
 
   get isOpen(): boolean {
@@ -206,6 +220,8 @@ export class TurnBattleArena {
     this.eBurn = 0;
     this.turnPhase = 'player_input';
     this.phaseTimer = 0;
+    this.openMenu = null;
+    this.openSubmenu = null;
 
     this.pX = this.pBaseX;
     this.pY = this.pBaseY;
@@ -245,8 +261,8 @@ export class TurnBattleArena {
     soundFX.playBattleStart();
     this.setLog(
       opts.enemy.isSparring
-        ? `⚔ DOJO SPARRING — ${opts.enemy.name} steps onto the mat! Pick a Move or Weapon from the category dropdowns.`
-        : `⚔ ENCOUNTER AT ${opts.locationName.toUpperCase()} — ${opts.enemy.name} locks on! Choose your Weapon or Combat Style.`
+        ? `⚔ DOJO SPARRING — ${opts.enemy.name} steps onto the mat! Open Weapons, Moves, or Tactical from the top bar.`
+        : `⚔ ENCOUNTER AT ${opts.locationName.toUpperCase()} — ${opts.enemy.name} locks on! Choose from the top pulldown menus.`
     );
     this.renderHudBars();
     this.renderCommandControls();
@@ -297,10 +313,7 @@ export class TurnBattleArena {
       </div>
       <div class="bh-vs">
         <div class="bh-loc">${this.opts.locationName}</div>
-        <div style="display:flex;align-items:center;justify-content:center;gap:6px;">
-          <div class="bh-turn ${this.turnPhase === 'player_input' ? 'your' : ''}">${this.turnPhase === 'player_input' ? 'YOUR TURN' : this.turnPhase === 'victory_seq' ? 'VICTORY!' : this.turnPhase === 'defeat_seq' ? 'DEFEATED' : 'COMBAT FX'}</div>
-          <button class="btn" id="bc-sound" style="padding:2px 6px;font-size:11px;" title="Toggle Sound [M]">${soundFX.isMuted ? '🔇' : '🔊'}</button>
-        </div>
+        <div class="bh-turn ${this.turnPhase === 'player_input' ? 'your' : ''}">${this.turnPhase === 'player_input' ? 'YOUR TURN' : this.turnPhase === 'victory_seq' ? 'VICTORY!' : this.turnPhase === 'defeat_seq' ? 'DEFEATED' : 'COMBAT FX'}</div>
       </div>
       <div class="bh-side right">
         <div class="bh-name">${this.opts.enemy.name} ${eStatus}</div>
@@ -308,15 +321,69 @@ export class TurnBattleArena {
         ${this.opts.enemy.maxShield > 0 ? `<div class="bh-row"><span>SHD</span><div class="bh-bar"><div class="bh-fill shd" style="width:${eShdPct}%"></div></div><strong>${Math.max(0, Math.round(this.eShd))}/${this.opts.enemy.maxShield}</strong></div>` : ''}
       </div>
     `;
-    this.hudEl.querySelector('#bc-sound')?.addEventListener('click', () => {
-      soundFX.toggleMute();
-      this.renderHudBars();
-    });
+  }
+
+  private renderWeaponSubmenu(id: string, label: string, accent: string, list: WeaponDef[], locked: boolean): string {
+    const isSubOpen = this.openSubmenu === id;
+    const itemsHtml = list.length
+      ? list.map(w => {
+          const canUse = !locked && this.pFocus >= w.focusCost;
+          const activeMark = w.id === this.activeWeaponId ? '<span class="pill-tag">ACTIVE</span>' : '';
+          return `<button class="bm-leaf ${canUse ? '' : 'locked'}" data-fire-weap="${w.id}" ${canUse ? '' : 'disabled'}>
+            <div class="bm-leaf-top">
+              <strong style="color:${w.color}">${w.name}</strong> ${activeMark}
+              <span class="bm-cost ${this.pFocus >= w.focusCost ? '' : 'low'}">${w.focusCost}F</span>
+            </div>
+            <div class="bm-leaf-sub">${w.damage * w.hits} dmg (${w.hits} hit${w.hits > 1 ? 's' : ''}) · ${w.specialLabel}</div>
+          </button>`;
+        }).join('')
+      : `<div class="bm-empty">No ${label.toLowerCase()} weapons forged yet — visit Weapon Workshop!</div>`;
+
+    return `
+      <div class="bm-sub-item ${isSubOpen ? 'open' : ''}" data-sub-hover="${id}">
+        <button class="bm-sub-trigger ${isSubOpen ? 'active' : ''}" data-sub-toggle="${id}">
+          <span><strong style="color:${accent}">${label}</strong> <small>(${list.length})</small></span>
+          <span class="bm-arrow">${isSubOpen ? '▾' : '▸'}</span>
+        </button>
+        <div class="bm-submenu">${itemsHtml}</div>
+      </div>
+    `;
+  }
+
+  private renderMoveSubmenu(id: string, label: string, accent: string, list: CombatMoveDef[], locked: boolean): string {
+    const isSubOpen = this.openSubmenu === id;
+    const itemsHtml = list.length
+      ? list.map(m => {
+          const canUse = !locked && this.pFocus >= m.focusCost;
+          return `<button class="bm-leaf ${canUse ? '' : 'locked'}" data-exec-move="${m.id}" ${canUse ? '' : 'disabled'}>
+            <div class="bm-leaf-top">
+              <strong style="color:${m.color}">${m.name}</strong>
+              <span class="bm-cost ${this.pFocus >= m.focusCost ? '' : 'low'}">${m.focusCost}F</span>
+            </div>
+            <div class="bm-leaf-sub"><span class="bm-style">${m.styleName}</span> · ${m.damage * m.hits} dmg · ${m.specialLabel}</div>
+          </button>`;
+        }).join('')
+      : `<div class="bm-empty">Train at Iron Tide Dojo or read Bookstore manuals to unlock!</div>`;
+
+    return `
+      <div class="bm-sub-item ${isSubOpen ? 'open' : ''}" data-sub-hover="${id}">
+        <button class="bm-sub-trigger ${isSubOpen ? 'active' : ''}" data-sub-toggle="${id}">
+          <span><strong style="color:${accent}">${label}</strong> <small>(${list.length})</small></span>
+          <span class="bm-arrow">${isSubOpen ? '▾' : '▸'}</span>
+        </button>
+        <div class="bm-submenu">${itemsHtml}</div>
+      </div>
+    `;
   }
 
   private renderCommandControls(): void {
     if (!this.opts) return;
     const locked = this.turnPhase !== 'player_input';
+    if (locked) {
+      this.openMenu = null;
+      this.openSubmenu = null;
+    }
+
     const ownedWeaps = WEAPONS.filter(w => this.opts!.ownedWeapons.has(w.id));
     const projWeaps = ownedWeaps.filter(w => w.category === 'projectile');
     const enerWeaps = ownedWeaps.filter(w => w.category === 'energy');
@@ -326,96 +393,179 @@ export class TurnBattleArena {
     const maMoves = learnedMoves.filter(m => m.category === 'martial_arts');
     const swMoves = learnedMoves.filter(m => m.category === 'sword_style');
 
-    const curWeap = WEAPONS.find(w => w.id === this.activeWeaponId) ?? ownedWeaps[0];
-    const curMove = COMBAT_MOVES.find(m => m.id === this.selectedMoveId) ?? learnedMoves[0];
+    const weaponsPanel = this.openMenu === 'weapons'
+      ? `<div class="bm-dropdown">
+          <div class="bm-drop-hdr">SELECT WEAPON CATEGORY ▸</div>
+          ${this.renderWeaponSubmenu('w_proj', 'Projectile', '#ffbb66', projWeaps, locked)}
+          ${this.renderWeaponSubmenu('w_ener', 'Energy', '#5ceef7', enerWeaps, locked)}
+          ${this.renderWeaponSubmenu('w_part', 'Particle', '#d699ff', partWeaps, locked)}
+        </div>`
+      : '';
 
-    const makeWeapOpts = (list: WeaponDef[], label: string) =>
-      `<option value="">— ${label} (${list.length}) —</option>` +
-      list
-        .map(w => `<option value="${w.id}" ${w.id === this.activeWeaponId ? 'selected' : ''}>${w.name} (${w.damage * w.hits} dmg · ${w.focusCost}F)</option>`)
-        .join('');
+    const movesPanel = this.openMenu === 'moves'
+      ? `<div class="bm-dropdown">
+          <div class="bm-drop-hdr">SELECT FIGHTING DISCIPLINE ▸</div>
+          ${this.renderMoveSubmenu('m_ma', 'Martial Arts', '#ff9642', maMoves, locked)}
+          ${this.renderMoveSubmenu('m_sw', 'Sword Styles', '#5ceef7', swMoves, locked)}
+        </div>`
+      : '';
 
-    const makeMoveOpts = (list: CombatMoveDef[], label: string) =>
-      `<option value="">— ${label} (${list.length}) —</option>` +
-      list
-        .map(m => `<option value="${m.id}" ${m.id === this.selectedMoveId ? 'selected' : ''}>${m.name} [${m.styleName}] (${m.damage * m.hits} dmg · ${m.focusCost}F)</option>`)
-        .join('');
+    const vehItem = this.opts.playerVehicleId
+      ? `<button class="bm-leaf ${locked || this.pFocus < 15 ? 'locked' : ''}" id="bc-veh-fire" ${locked || this.pFocus < 15 ? 'disabled' : ''}>
+          <div class="bm-leaf-top"><strong style="color:#f5ca64">🚗 Vehicle Twin Cannon</strong><span class="bm-cost ${this.pFocus >= 15 ? '' : 'low'}">15F</span></div>
+          <div class="bm-leaf-sub">56 dmg · Mounted chassis barrage · Shield shred</div>
+        </button>`
+      : '';
 
-    const canFireWeap = !locked && !!curWeap && this.pFocus >= curWeap.focusCost;
-    const canUseMove = !locked && !!curMove && this.pFocus >= curMove.focusCost;
-    const vehBtnHtml = this.opts.playerVehicleId
-      ? `<button class="btn amber" id="bc-veh-fire" ${locked || this.pFocus < 15 ? 'disabled' : ''}>🚗 Vehicle Cannon (52 dmg · 15F)</button>`
+    const tacticalPanel = this.openMenu === 'tactical'
+      ? `<div class="bm-dropdown bm-dropdown-tactical">
+          <div class="bm-drop-hdr">TACTICAL &amp; SUPPORT</div>
+          ${vehItem}
+          <button class="bm-leaf ${locked || this.pFocus < 20 ? 'locked' : ''}" id="bc-emp" ${locked || this.pFocus < 20 ? 'disabled' : ''}>
+            <div class="bm-leaf-top"><strong style="color:#5ceef7">⚡ EMP Shockwave</strong><span class="bm-cost ${this.pFocus >= 20 ? '' : 'low'}">20F</span></div>
+            <div class="bm-leaf-sub">Strips all enemy shields &amp; stuns for 2 turns</div>
+          </button>
+          <button class="bm-leaf ${locked ? 'locked' : ''}" id="bc-guard" ${locked ? 'disabled' : ''}>
+            <div class="bm-leaf-top"><strong style="color:#8fd9ff">🛡 Defensive Guard</strong><span class="bm-cost">+28F</span></div>
+            <div class="bm-leaf-sub">Halves incoming damage · Recharges +28 Focus &amp; +18 Shield</div>
+          </button>
+          <button class="bm-leaf ${locked || this.stims <= 0 || this.pHp >= 100 ? 'locked' : ''}" id="bc-stim" ${locked || this.stims <= 0 || this.pHp >= 100 ? 'disabled' : ''}>
+            <div class="bm-leaf-top"><strong style="color:#6effa6">✚ Med-Stim (${this.stims} left)</strong><span class="bm-cost">0F</span></div>
+            <div class="bm-leaf-sub">Restores +55 HP &amp; +20 Shield immediately</div>
+          </button>
+          <button class="bm-leaf ${locked ? 'locked' : ''}" id="bc-escape" ${locked ? 'disabled' : ''}>
+            <div class="bm-leaf-top"><strong style="color:#cbd9e6">💨 Disengage</strong><span class="bm-cost">0F</span></div>
+            <div class="bm-leaf-sub">Pop smoke capsule &amp; exit cleanly back to the street</div>
+          </button>
+        </div>`
       : '';
 
     this.controlsEl.innerHTML = `
-      <div class="bc-grid">
-        <div class="bc-group">
-          <div class="bc-hdr">WEAPONS BY CATEGORY (QUICK SELECT)</div>
-          <div class="bc-drops">
-            <select id="sel-w-proj" class="bc-sel" ${locked ? 'disabled' : ''}>${makeWeapOpts(projWeaps, 'Projectile')}</select>
-            <select id="sel-w-ener" class="bc-sel" ${locked ? 'disabled' : ''}>${makeWeapOpts(enerWeaps, 'Energy')}</select>
-            <select id="sel-w-part" class="bc-sel" ${locked ? 'disabled' : ''}>${makeWeapOpts(partWeaps, 'Particle')}</select>
+      <div class="bm-bar">
+        <div class="bm-menus">
+          <div class="bm-root ${this.openMenu === 'weapons' ? 'open' : ''}">
+            <button class="bm-trigger combat-trig ${this.openMenu === 'weapons' ? 'active' : ''}" id="menu-weapons" ${locked ? 'disabled' : ''}>
+              🔫 Weapons <span class="bm-count">(${ownedWeaps.length})</span> ▾
+            </button>
+            ${weaponsPanel}
           </div>
-          <div class="bc-action-row">
-            <div class="bc-preview">
-              <strong style="color:${curWeap?.color ?? '#5ceef7'}">${curWeap?.name ?? 'None'}</strong>
-              <span>${curWeap ? `${curWeap.damage * curWeap.hits} dmg · ${curWeap.focusCost} Focus · ${curWeap.specialLabel}` : ''}</span>
-            </div>
-            <button class="btn combat-btn" id="bc-fire-weap" ${canFireWeap ? '' : 'disabled'}>🔫 Fire Weapon</button>
+
+          <div class="bm-root ${this.openMenu === 'moves' ? 'open' : ''}">
+            <button class="bm-trigger cyan-trig ${this.openMenu === 'moves' ? 'active' : ''}" id="menu-moves" ${locked ? 'disabled' : ''}>
+              ⚔ Moves <span class="bm-count">(${learnedMoves.length})</span> ▾
+            </button>
+            ${movesPanel}
+          </div>
+
+          <div class="bm-root ${this.openMenu === 'tactical' ? 'open' : ''}">
+            <button class="bm-trigger amber-trig ${this.openMenu === 'tactical' ? 'active' : ''}" id="menu-tactical" ${locked ? 'disabled' : ''}>
+              ⚡ Tactical ▾
+            </button>
+            ${tacticalPanel}
           </div>
         </div>
 
-        <div class="bc-group">
-          <div class="bc-hdr">MARTIAL ARTS &amp; SWORD STYLES (DOJO &amp; BOOKS)</div>
-          <div class="bc-drops">
-            <select id="sel-m-ma" class="bc-sel" ${locked ? 'disabled' : ''}>${makeMoveOpts(maMoves, 'Martial Arts')}</select>
-            <select id="sel-m-sw" class="bc-sel" ${locked ? 'disabled' : ''}>${makeMoveOpts(swMoves, 'Sword Styles')}</select>
-          </div>
-          <div class="bc-action-row">
-            <div class="bc-preview">
-              <strong style="color:${curMove?.color ?? '#f5ca64'}">${curMove?.name ?? 'None'}</strong>
-              <span>${curMove ? `${curMove.styleName} · ${curMove.damage * curMove.hits} dmg · ${curMove.focusCost}F · ${curMove.specialLabel}` : ''}</span>
-            </div>
-            <button class="btn cyan" id="bc-use-move" ${canUseMove ? '' : 'disabled'}>⚔ Execute Move</button>
-          </div>
+        <div class="bm-right">
+          <span class="bm-focus-pill">FOC ${Math.round(this.pFocus)}/100</span>
+          <button class="btn" id="bc-sound" style="padding:4px 8px;font-size:11px;" title="Toggle Sound [M]">${soundFX.isMuted ? '🔇' : '🔊'}</button>
         </div>
-      </div>
-
-      <div class="bc-tactical">
-        ${vehBtnHtml}
-        <button class="btn cyan" id="bc-emp" ${locked || this.pFocus < 20 ? 'disabled' : ''}>⚡ EMP Pulse (20F · Stun)</button>
-        <button class="btn" id="bc-guard" ${locked ? 'disabled' : ''}>🛡 Guard (+28 Focus · +18 Shd)</button>
-        <button class="btn amber" id="bc-stim" ${locked || this.stims <= 0 || this.pHp >= 100 ? 'disabled' : ''}>✚ Med-Stim (${this.stims})</button>
-        <button class="btn" id="bc-escape" ${locked ? 'disabled' : ''}>💨 Disengage</button>
       </div>
     `;
 
-    const bindWeapSel = (id: string) => {
-      const el = this.controlsEl.querySelector<HTMLSelectElement>(id);
-      if (el) el.onchange = () => { if (el.value) { soundFX.playUiClick(); this.activeWeaponId = el.value as WeaponId; this.renderCommandControls(); } };
+    // Bind Top-Level Pulldown Triggers
+    const toggleTop = (menu: 'weapons' | 'moves' | 'tactical', defaultSub: string | null) => {
+      if (locked) return;
+      soundFX.playUiClick();
+      if (this.openMenu === menu) {
+        this.openMenu = null;
+        this.openSubmenu = null;
+      } else {
+        this.openMenu = menu;
+        // On desktop (>720px), auto-open first submenu for instant visibility; on mobile let user tap or expand smoothly
+        this.openSubmenu = window.innerWidth > 720 ? defaultSub : defaultSub;
+      }
+      this.renderCommandControls();
     };
-    bindWeapSel('#sel-w-proj');
-    bindWeapSel('#sel-w-ener');
-    bindWeapSel('#sel-w-part');
 
-    const bindMoveSel = (id: string) => {
-      const el = this.controlsEl.querySelector<HTMLSelectElement>(id);
-      if (el) el.onchange = () => { if (el.value) { soundFX.playUiClick(); this.selectedMoveId = el.value; this.renderCommandControls(); } };
-    };
-    bindMoveSel('#sel-m-ma');
-    bindMoveSel('#sel-m-sw');
+    this.controlsEl.querySelector('#menu-weapons')?.addEventListener('click', () => {
+      const defSub = projWeaps.length ? 'w_proj' : enerWeaps.length ? 'w_ener' : 'w_part';
+      toggleTop('weapons', defSub);
+    });
+    this.controlsEl.querySelector('#menu-moves')?.addEventListener('click', () => {
+      const defSub = swMoves.length ? 'm_sw' : 'm_ma';
+      toggleTop('moves', defSub);
+    });
+    this.controlsEl.querySelector('#menu-tactical')?.addEventListener('click', () => {
+      toggleTop('tactical', null);
+    });
 
-    this.controlsEl.querySelector('#bc-fire-weap')?.addEventListener('click', () => {
-      if (curWeap) this.executeWeaponAttack(curWeap);
+    // Bind Submenu Toggles (Desktop hover/click selects submenu without accidentally closing on click; Mobile toggles accordion!)
+    const isDesktopFlyout = window.matchMedia('(hover: hover)').matches && window.innerWidth > 720;
+    this.controlsEl.querySelectorAll<HTMLButtonElement>('[data-sub-toggle]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const subId = btn.dataset.subToggle!;
+        soundFX.playUiClick();
+        if (isDesktopFlyout) {
+          this.openSubmenu = subId;
+        } else {
+          this.openSubmenu = this.openSubmenu === subId ? null : subId;
+        }
+        this.renderCommandControls();
+      };
     });
-    this.controlsEl.querySelector('#bc-use-move')?.addEventListener('click', () => {
-      if (curMove) this.executeMoveAttack(curMove);
+    if (isDesktopFlyout) {
+      this.controlsEl.querySelectorAll<HTMLElement>('[data-sub-hover]').forEach(el => {
+        el.addEventListener('mouseenter', () => {
+          const subId = el.dataset.subHover!;
+          if (this.openSubmenu !== subId) {
+            this.openSubmenu = subId;
+            this.renderCommandControls();
+          }
+        });
+      });
+    }
+
+    // Bind Leaf Action Execution (Weapons, Moves, Tactical, Sound)
+    this.controlsEl.querySelectorAll<HTMLButtonElement>('[data-fire-weap]').forEach(btn => {
+      btn.onclick = () => {
+        const w = WEAPONS.find(x => x.id === btn.dataset.fireWeap);
+        if (!w) return;
+        this.activeWeaponId = w.id;
+        this.openMenu = null;
+        this.openSubmenu = null;
+        this.executeWeaponAttack(w);
+      };
     });
-    this.controlsEl.querySelector('#bc-veh-fire')?.addEventListener('click', () => this.executeVehicleBarrage());
-    this.controlsEl.querySelector('#bc-emp')?.addEventListener('click', () => this.executeEmp());
-    this.controlsEl.querySelector('#bc-guard')?.addEventListener('click', () => this.executeGuard());
-    this.controlsEl.querySelector('#bc-stim')?.addEventListener('click', () => this.executeStim());
-    this.controlsEl.querySelector('#bc-escape')?.addEventListener('click', () => this.executeEscape());
+    this.controlsEl.querySelectorAll<HTMLButtonElement>('[data-exec-move]').forEach(btn => {
+      btn.onclick = () => {
+        const m = COMBAT_MOVES.find(x => x.id === btn.dataset.execMove);
+        if (!m) return;
+        this.selectedMoveId = m.id;
+        this.openMenu = null;
+        this.openSubmenu = null;
+        this.executeMoveAttack(m);
+      };
+    });
+    this.controlsEl.querySelector('#bc-veh-fire')?.addEventListener('click', () => {
+      this.openMenu = null; this.openSubmenu = null; this.executeVehicleBarrage();
+    });
+    this.controlsEl.querySelector('#bc-emp')?.addEventListener('click', () => {
+      this.openMenu = null; this.openSubmenu = null; this.executeEmp();
+    });
+    this.controlsEl.querySelector('#bc-guard')?.addEventListener('click', () => {
+      this.openMenu = null; this.openSubmenu = null; this.executeGuard();
+    });
+    this.controlsEl.querySelector('#bc-stim')?.addEventListener('click', () => {
+      this.openMenu = null; this.openSubmenu = null; this.executeStim();
+    });
+    this.controlsEl.querySelector('#bc-escape')?.addEventListener('click', () => {
+      this.openMenu = null; this.openSubmenu = null; this.executeEscape();
+    });
+    this.controlsEl.querySelector('#bc-sound')?.addEventListener('click', () => {
+      soundFX.toggleMute();
+      this.renderCommandControls();
+    });
   }
 
   // ============================================================================

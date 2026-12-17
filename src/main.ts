@@ -26,6 +26,7 @@ import {
   ROOFTOP_LIFT,
   SHUTTLE_UPGRADES,
   VEHICLES,
+  WEAPONS,
   WIRING_PANELS,
   getFactionRank,
   type FactionId,
@@ -33,6 +34,7 @@ import {
   type InteriorId,
   type JobDef,
   type NpcDef,
+  type WeaponId,
   type WiringPanelDef
 } from './game/GameData';
 
@@ -72,6 +74,13 @@ interface RuntimeState {
   factions: Record<FactionId, number>;
   solvedPanels: Set<string>;
   checkpointPass: boolean;
+  hp: number;
+  shield: number;
+  vehHull: number;
+  stims: number;
+  ownedWeapons: Set<WeaponId>;
+  activeWeaponId: WeaponId;
+  bountiesCleared: number;
 }
 
 function createFreshState(): RuntimeState {
@@ -97,7 +106,14 @@ function createFreshState(): RuntimeState {
     marketPrices,
     factions: { dock_union: 15, stacks_syndicate: 10, bluffs_guild: 5, archivist_order: 10 },
     solvedPanels: new Set(),
-    checkpointPass: false
+    checkpointPass: false,
+    hp: 100,
+    shield: 60,
+    vehHull: 100,
+    stims: 2,
+    ownedWeapons: new Set<WeaponId>(['pulse_pistol']),
+    activeWeaponId: 'pulse_pistol',
+    bountiesCleared: 0
   };
 }
 
@@ -124,11 +140,143 @@ let rumorIdx = 0;
 let jobTimer = 0;
 let jobIntegrity = 100;
 let jobStopIndex = 0;
+let jobKills = 0;
 let salvageCollected = false;
 let smuggleScanCooldown = 0;
 let fragileBumpCooldown = 0;
 let liftLevel = 0;
 let liftAnim: { fromZ: number; toZ: number; t: number; duration: number } | null = null;
+
+// Milestone 3.5 — Street & Vehicular Combat Runtime State
+let fireCooldown = 0;
+let empCooldown = 0;
+let dashCooldown = 0;
+let dashActiveTimer = 0;
+let dashDirX = 0;
+let dashDirY = 1;
+let shieldRegenDelay = 0;
+let damageFlashTimer = 0;
+const damageFlashEl = document.getElementById('damage-flash')!;
+
+function getActiveWeapon() {
+  return WEAPONS.find(w => w.id === state.activeWeaponId) ?? WEAPONS[0];
+}
+
+function triggerPlayerFire(targetGridX?: number, targetGridY?: number): void {
+  if (activeInteriorId || modalBackdrop.classList.contains('open') || mountAnim || liftAnim) return;
+  if (fireCooldown > 0) return;
+
+  const sv = state.player.mounted ? getBestStreetVehicle() : null;
+  const weap = getActiveWeapon();
+
+  // Mounted vehicles automatically fire integrated blasters!
+  const opts = sv?.id === 'hover_car'
+    ? { damage: 30, boltSpeed: 28, range: 15, boltsPerShot: 2, color: '#f5ca64', cd: 0.24 }
+    : sv?.id === 'hover_bike'
+      ? { damage: 22, boltSpeed: 26, range: 13.5, boltsPerShot: 2, color: '#5ceef7', cd: 0.22 }
+      : sv?.id === 'bike'
+        ? { damage: 22, boltSpeed: 24, range: 12, boltsPerShot: 1, color: '#72ffda', cd: 0.24 }
+        : {
+            damage: weap.damage,
+            boltSpeed: weap.boltSpeed,
+            range: weap.range,
+            boltsPerShot: weap.boltsPerShot,
+            color: weap.color,
+            cd: weap.cooldown
+          };
+
+  let dx = Math.sin(state.player.yaw);
+  let dy = Math.cos(state.player.yaw);
+  if (typeof targetGridX === 'number' && typeof targetGridY === 'number') {
+    dx = targetGridX - state.player.x;
+    dy = targetGridY - state.player.y;
+  } else {
+    // Smart auto-target lock for mobile FIRE button & keyboard [J]
+    const locked = scene3d.combat.findBestTarget(state.player.x, state.player.y, opts.range + 1.5);
+    if (locked) {
+      dx = locked.x - state.player.x;
+      dy = locked.y - state.player.y;
+    }
+  }
+  if (Math.hypot(dx, dy) > 0.05) {
+    state.player.yaw = Math.atan2(dx, dy);
+  }
+  interactPulse = 0.7;
+  fireCooldown = opts.cd;
+  scene3d.combat.firePlayerShot(state.player.x, state.player.y, state.player.z, dx, dy, opts);
+}
+
+function triggerEmpPulse(): void {
+  if (activeInteriorId || modalBackdrop.classList.contains('open') || mountAnim || liftAnim) return;
+  if (empCooldown > 0) {
+    toast(`EMP recharging (${empCooldown.toFixed(1)}s)…`);
+    return;
+  }
+  empCooldown = 5.5;
+  const hitCount = scene3d.combat.triggerEmpPulse(state.player.x, state.player.y, state.player.z);
+  toast(hitCount > 0 ? `⚡ EMP Pulse! Stripped shields & stunned ${hitCount} hostile(s) for 3.6s!` : '⚡ EMP Pulse discharged (no hostiles in 5.4m radius).');
+  updateHUD();
+}
+
+function triggerDodgeDash(): void {
+  if (activeInteriorId || modalBackdrop.classList.contains('open') || mountAnim || liftAnim) return;
+  if (dashCooldown > 0) return;
+  dashCooldown = 1.8;
+  dashActiveTimer = 0.24;
+  dashDirX = Math.sin(state.player.yaw);
+  dashDirY = Math.cos(state.player.yaw);
+  scene3d.combat.spawnDashTrail(state.player.x, state.player.y, state.player.z);
+  updateHUD();
+}
+
+function useMedStim(): void {
+  if (state.hp >= 100) { toast('HP is already full (100/100).'); return; }
+  if (state.stims <= 0) { toast('Out of Med-Stims! Buy more at Stacks Diner, Terminals, or Nomad Shuttle.'); return; }
+  state.stims -= 1;
+  state.hp = Math.min(100, state.hp + 55);
+  state.shield = Math.min(60, state.shield + 20);
+  toast(`✚ Med-Stim injected! HP ${Math.round(state.hp)}/100 (${state.stims} left).`);
+  autoSave(); updateHUD();
+}
+
+function handlePlayerHit(rawDamage: number): void {
+  shieldRegenDelay = 4.5;
+  damageFlashTimer = 0.35;
+  if (state.player.mounted) {
+    const sv = getBestStreetVehicle();
+    const armorMult = sv?.id === 'hover_car' ? 0.62 : sv?.id === 'hover_bike' ? 0.8 : 1.0;
+    const dmg = Math.max(2, Math.round(rawDamage * armorMult));
+    state.vehHull = Math.max(0, state.vehHull - dmg);
+    if (state.vehHull <= 0) {
+      state.player.mounted = false;
+      parkVehicleBesidePlayer();
+      toast('💥 Vehicle hull disabled! Ejected on foot — repair chassis at Tidewater Garage or Fixer Vault.');
+    }
+    updateHUD();
+    return;
+  }
+
+  let rem = rawDamage;
+  if (state.shield > 0) {
+    const abs = Math.min(state.shield, rem);
+    state.shield -= abs;
+    rem -= abs;
+  }
+  if (rem > 0) {
+    state.hp = Math.max(0, state.hp - rem);
+  }
+  if (state.hp <= 0) {
+    const fee = Math.min(state.credits, 40);
+    state.credits -= fee;
+    state.hp = 100;
+    state.shield = 60;
+    state.vehHull = Math.max(state.vehHull, 50);
+    teleportTo(3.4, 10.4, 'Tidewater Docks Med-Bay');
+    toast(`🚑 Emergency Med-Evac back to Tidewater Docks (${fee > 0 ? `-${fee} CR fee` : 'Union covered'}).`);
+    autoSave();
+  }
+  updateHUD();
+}
 
 function adjustFactionRep(factionId: FactionId, delta: number, quiet = false): void {
   const prev = state.factions[factionId] ?? 0;
@@ -242,9 +390,10 @@ function acceptJob(jobId: string): void {
   jobTimer = job.kind === 'timed' ? (job.timeLimitSec ?? 48) : 0;
   jobIntegrity = 100;
   jobStopIndex = 0;
+  jobKills = 0;
   salvageCollected = false;
   smuggleScanCooldown = 0;
-  toast(`📋 Contract Accepted: "${job.title}"${job.kind === 'timed' ? ` — ⏱ ${jobTimer}s heat bonus!` : job.kind === 'fragile' ? ' — 💎 Keep cargo pristine!' : job.kind === 'salvage' ? ' — 📦 Recover salvage pod first!' : job.kind === 'smuggle' ? ' — ⚠ Watch Bluffs Checkpoint scans!' : ''}`);
+  toast(`📋 Contract Accepted: "${job.title}"${job.kind === 'timed' ? ` — ⏱ ${jobTimer}s heat bonus!` : job.kind === 'fragile' ? ' — 💎 Keep cargo pristine!' : job.kind === 'salvage' ? ' — 📦 Recover salvage pod first!' : job.kind === 'bounty' ? ` — 🎯 Neutralize ${job.bountyTargetCount ?? 2} hostiles!` : job.kind === 'smuggle' ? ' — ⚠ Watch Bluffs Checkpoint scans!' : ''}`);
   autoSave();
   updateHUD();
 }
@@ -279,6 +428,9 @@ function getRefineryMult(): number {
 
 function advanceDayAndMarket(sourceLabel: string): void {
   state.day += 1;
+  state.hp = 100;
+  state.shield = 60;
+  state.vehHull = Math.max(state.vehHull, 60);
   let hotOre = ORES[0];
   let bestRatio = 0;
   for (const o of ORES) {
@@ -291,7 +443,7 @@ function advanceDayAndMarket(sourceLabel: string): void {
   }
   autoSave();
   updateHUD();
-  toast(`☀ Day ${state.day} (${sourceLabel}) — Market refreshed! Hot demand: ${hotOre.name} (${state.marketPrices[hotOre.id]} CR).`);
+  toast(`☀ Day ${state.day} (${sourceLabel}) — HP/Shields restored & market refreshed! Hot demand: ${hotOre.name} (${state.marketPrices[hotOre.id]} CR).`);
 }
 
 function enterInteriorRoom(id: InteriorId): void {
@@ -380,7 +532,13 @@ function snapshotState(label: string): SaveDataV1 {
     marketPrices: { ...state.marketPrices },
     factions: { ...state.factions },
     solvedPanels: Array.from(state.solvedPanels),
-    checkpointPass: state.checkpointPass
+    checkpointPass: state.checkpointPass,
+    hp: Math.round(state.hp),
+    vehHull: Math.round(state.vehHull),
+    stims: state.stims,
+    ownedWeapons: Array.from(state.ownedWeapons),
+    activeWeaponId: state.activeWeaponId,
+    bountiesCleared: state.bountiesCleared
   };
 }
 
@@ -441,9 +599,17 @@ function hydrateState(save: SaveDataV1): void {
   };
   state.solvedPanels = new Set(save.solvedPanels || []);
   state.checkpointPass = !!save.checkpointPass;
+  state.hp = typeof save.hp === 'number' ? Math.max(10, Math.min(100, save.hp)) : 100;
+  state.shield = 60;
+  state.vehHull = typeof save.vehHull === 'number' ? Math.max(0, Math.min(100, save.vehHull)) : 100;
+  state.stims = typeof save.stims === 'number' ? save.stims : 2;
+  state.ownedWeapons = new Set<WeaponId>((save.ownedWeapons?.length ? save.ownedWeapons : ['pulse_pistol']) as WeaponId[]);
+  state.activeWeaponId = (save.activeWeaponId && state.ownedWeapons.has(save.activeWeaponId as WeaponId) ? save.activeWeaponId : 'pulse_pistol') as WeaponId;
+  state.bountiesCleared = save.bountiesCleared ?? 0;
   jobTimer = 0;
   jobIntegrity = 100;
   jobStopIndex = 0;
+  jobKills = 0;
   salvageCollected = false;
   liftAnim = null;
   liftLevel = state.player.z >= 1.5 ? 2 : 0;
@@ -698,6 +864,7 @@ function triggerInteract(): void {
       const readyToDeliver =
         job.targetTerminal === term.id &&
         (job.kind !== 'salvage' || salvageCollected) &&
+        (job.kind !== 'bounty' || jobKills >= (job.bountyTargetCount ?? 2)) &&
         (job.kind !== 'chain' || !job.stops || jobStopIndex >= job.stops.length - 1);
 
       if (readyToDeliver) {
@@ -722,6 +889,7 @@ function triggerInteract(): void {
         jobTimer = 0;
         jobIntegrity = 100;
         jobStopIndex = 0;
+        jobKills = 0;
         salvageCollected = false;
         toast(`✓ Contract Complete: "${job.title}" (+${payout} CR)${bonusNote}`);
         if (job.faction && job.repReward) adjustFactionRep(job.faction, job.repReward);
@@ -729,6 +897,8 @@ function triggerInteract(): void {
         autoSave();
       } else if (job.kind === 'salvage' && job.targetTerminal === term.id && !salvageCollected) {
         toast(`📦 Retrieve the ${job.salvagePos?.label ?? 'Salvage Pod'} first (follow the golden beacon)!`);
+      } else if (job.kind === 'bounty' && job.targetTerminal === term.id && jobKills < (job.bountyTargetCount ?? 2)) {
+        toast(`🎯 Bounty progress: ${jobKills}/${job.bountyTargetCount ?? 2} hostiles neutralized!`);
       }
     }
     openTerminalModal(term);
@@ -758,6 +928,7 @@ function openTerminalModal(term: (typeof world.terminals)[number]): void {
     const kindBadge = j.kind === 'timed' ? '<span class="pill-tag">⏱ TIMED</span>'
       : j.kind === 'fragile' ? '<span class="pill-tag">💎 FRAGILE</span>'
       : j.kind === 'chain' ? '<span class="pill-tag">🔗 3-STOP</span>'
+      : j.kind === 'bounty' ? '<span class="pill-warn">🎯 BOUNTY</span>'
       : j.kind === 'smuggle' ? '<span class="pill-warn">⚠ CONTRABAND</span>'
       : j.kind === 'salvage' ? '<span class="pill-violet">📦 SALVAGE</span>' : '';
     const fac = j.faction ? FACTIONS.find(f => f.id === j.faction) : null;
@@ -781,6 +952,26 @@ function openTerminalModal(term: (typeof world.terminals)[number]): void {
     </div>`;
   }).join('');
 
+  const armoryHtml = `
+    <div class="row">
+      <div><strong>Repair Street Vehicle Hull (${Math.round(state.vehHull)}/100)</strong><div class="sub">Full chassis &amp; shield-emitter overhaul at Tidewater / Spaceport bay.</div></div>
+      <button class="btn ${state.vehHull < 100 && state.credits >= 45 ? 'amber' : 'dim'}" id="btn-repair-hull" ${state.vehHull >= 100 || state.credits < 45 ? 'disabled' : ''}>${state.vehHull >= 100 ? '100% OK' : 'Repair (45 CR)'}</button>
+    </div>
+    <div class="row">
+      <div><strong>Med-Stim Pack (Owned: ${state.stims})</strong><div class="sub">Restores +55 HP &amp; +20 Shield on demand via [H] or HUD button.</div></div>
+      <button class="btn ${state.credits >= 35 ? 'cyan' : 'dim'}" id="btn-buy-stim" ${state.credits < 35 ? 'disabled' : ''}>Buy (35 CR)</button>
+    </div>
+    ${WEAPONS.map(w => {
+      const owned = state.ownedWeapons.has(w.id);
+      const eq = state.activeWeaponId === w.id;
+      const afford = state.credits >= w.cost;
+      return `<div class="row">
+        <div><strong>${w.name}</strong> ${eq ? '<span class="pill-tag">EQUIPPED</span>' : ''}<div class="sub">${w.desc} (${w.damage * w.boltsPerShot} dmg)</div></div>
+        <button class="btn ${eq ? 'dim' : owned ? 'cyan' : afford ? 'amber' : 'dim'}" data-weapon-id="${w.id}" ${eq || (!owned && !afford) ? 'disabled' : ''}>${eq ? 'Active' : owned ? 'Equip' : `${w.cost} CR`}</button>
+      </div>`;
+    }).join('')}
+  `;
+
   const vehHtml = VEHICLES.map(v => {
     const owned = state.ownedVehicles.has(v.id);
     const afford = state.credits >= v.cost;
@@ -797,13 +988,44 @@ function openTerminalModal(term: (typeof world.terminals)[number]): void {
       <button class="close-btn" id="m-close">✕</button>
     </div>
     <div class="modal-body">
-      <div class="sec-title">CONTRACTS, TIMED RUNS &amp; SMUGGLING</div>${jobsHtml}
+      <div class="sec-title">CONTRACTS, BOUNTIES &amp; SMUGGLING</div>${jobsHtml}
+      <div class="sec-title" style="margin-top:12px;">ARMORY, MED-STIMS &amp; CHASSIS REPAIR (MILESTONE 3.5)</div>${armoryHtml}
       <div class="sec-title" style="margin-top:12px;">ORE &amp; REFINED INGOT MARKET ${sellMult > 1.01 ? `(+${Math.round((sellMult - 1) * 100)}% BONUS)` : ''}</div>${marketHtml}
       <div class="sec-title" style="margin-top:12px;">VEHICLE &amp; STARSHIP BAY</div>${vehHtml}
     </div>
   `;
 
   modalCard.querySelector('#m-close')!.addEventListener('click', closeModal);
+  modalCard.querySelector('#btn-repair-hull')?.addEventListener('click', () => {
+    if (state.vehHull >= 100 || state.credits < 45) return;
+    state.credits -= 45;
+    state.vehHull = 100;
+    toast('🔧 Vehicle hull & shield emitters restored to 100%!');
+    autoSave(); updateHUD(); openTerminalModal(term);
+  });
+  modalCard.querySelector('#btn-buy-stim')?.addEventListener('click', () => {
+    if (state.credits < 35) return;
+    state.credits -= 35;
+    state.stims += 1;
+    toast(`✚ Purchased Med-Stim (Total: ${state.stims}). Press [H] anytime to heal!`);
+    autoSave(); updateHUD(); openTerminalModal(term);
+  });
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-weapon-id]').forEach(b => {
+    b.onclick = () => {
+      const wid = b.dataset.weaponId as WeaponId;
+      const w = WEAPONS.find(x => x.id === wid)!;
+      if (!state.ownedWeapons.has(wid)) {
+        if (state.credits < w.cost) return;
+        state.credits -= w.cost;
+        state.ownedWeapons.add(wid);
+        toast(`🔫 Purchased & equipped ${w.name}!`);
+      } else {
+        toast(`🔫 Equipped ${w.name}.`);
+      }
+      state.activeWeaponId = wid;
+      autoSave(); updateHUD(); openTerminalModal(term);
+    };
+  });
   modalCard.querySelectorAll<HTMLButtonElement>('[data-accept-job]').forEach(b => {
     b.onclick = () => { acceptJob(b.dataset.acceptJob!); openTerminalModal(term); };
   });
@@ -1423,7 +1645,7 @@ function openSaveModal(): void {
 
   modalCard.innerHTML = `
     <div class="modal-hdr">
-      <div><div class="kicker">MILESTONE 3 · LIVING CITY, FACTIONS &amp; WIRING</div><div class="m-title">Save / Load, Fast Travel &amp; Interiors</div></div>
+      <div><div class="kicker">MILESTONE 3.5 · STREET &amp; VEHICULAR COMBAT</div><div class="m-title">Save / Load, Fast Travel &amp; Interiors</div></div>
       <button class="close-btn" id="m-close">✕</button>
     </div>
     <div class="modal-body">
@@ -1440,10 +1662,10 @@ function openSaveModal(): void {
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">
         <button class="btn cyan" id="tp-stella">Stella Beach Docks</button>
         <button class="btn cyan" id="tp-crossroads">Crossroads &amp; Checkpoint</button>
-        <button class="btn cyan" id="tp-viaduct">Coastal Viaduct Mid-Bay</button>
+        <button class="btn combat-btn" id="tp-viaduct">Viaduct Pursuit Zone</button>
         <button class="btn cyan" id="tp-vespera">Vespera Boardwalk</button>
         <button class="btn amber" id="tp-spaceport">Vespera Spaceport</button>
-        <button class="btn amber" id="btn-unlock-all">Unlock All Vehicles, Shuttle &amp; Relics</button>
+        <button class="btn amber" id="btn-unlock-all">Unlock All Vehicles, Weapons &amp; Relics</button>
       </div>
       <div class="sec-title">PERSISTENT SAVE SLOTS (SaveDataV1)</div>
       ${slotsHtml}
@@ -1471,12 +1693,18 @@ function openSaveModal(): void {
 
   modalCard.querySelector('#tp-stella')!.addEventListener('click', () => teleportTo(3.4, 10.4, 'Stella Beach — Tidewater Docks'));
   modalCard.querySelector('#tp-crossroads')!.addEventListener('click', () => teleportTo(10.8, 9.6, 'Stella Beach — Crossroads & Checkpoint'));
-  modalCard.querySelector('#tp-viaduct')!.addEventListener('click', () => teleportTo(35.5, 10.5, 'Coastal Viaduct — Mid-Bay Outpost'));
+  modalCard.querySelector('#tp-viaduct')!.addEventListener('click', () => teleportTo(28.5, 11.2, 'Coastal Viaduct — Pursuit Highway'));
   modalCard.querySelector('#tp-vespera')!.addEventListener('click', () => teleportTo(58.5, 10.5, 'Vespera Beach — Boardwalk'));
   modalCard.querySelector('#tp-spaceport')!.addEventListener('click', () => teleportTo(68.5, 3.5, 'Vespera Beach — Orbital Spaceport'));
   modalCard.querySelector('#btn-unlock-all')!.addEventListener('click', () => {
     VEHICLES.forEach(v => state.ownedVehicles.add(v.id));
+    WEAPONS.forEach(w => state.ownedWeapons.add(w.id));
+    state.activeWeaponId = 'arc_carbine';
     state.activeStreetVehicleId = 'hover_car';
+    state.vehHull = 100;
+    state.hp = 100;
+    state.shield = 60;
+    state.stims = Math.max(state.stims, 5);
     state.credits += 3500;
     ['gyro_coil', 'cipher_key', 'void_compass'].forEach(id => {
       state.collectedArtifacts.add(id);
@@ -1487,7 +1715,7 @@ function openSaveModal(): void {
     state.player.mounted = false;
     mountAnim = null;
     parkVehicleBesidePlayer();
-    toast('★ Unlocked All Vehicles, Nomad Shuttle, 3 Artifacts & 3,500 CR! Tap "Board Nomad Shuttle" to walk inside!');
+    toast('★ Unlocked All Vehicles, Weapons, Shuttle, 3 Relics & 3,500 CR!');
     autoSave(); updateHUD(); closeModal();
   });
   modalCard.querySelectorAll<HTMLButtonElement>('[data-save]').forEach(b => {
@@ -1638,6 +1866,9 @@ function updateHUD(): void {
     } else if (job.kind === 'salvage') {
       jobExtra = salvageCollected ? ' <span class="pill-tag">📦 RECOVERED</span>' : ' <span class="pill-violet">📦 RETRIEVE POD</span>';
       if (!salvageCollected && job.salvagePos) targetLabel = job.salvagePos.label;
+    } else if (job.kind === 'bounty') {
+      const req = job.bountyTargetCount ?? 2;
+      jobExtra = jobKills >= req ? ` <span class="pill-tag">🎯 ${jobKills}/${req} CLEARED</span>` : ` <span class="pill-warn">🎯 ${jobKills}/${req} HOSTILES</span>`;
     } else if (job.kind === 'smuggle') {
       jobExtra = isSmuggleProtected() ? ' <span class="pill-tag">🕶 CLOAKED</span>' : ' <span class="pill-warn">⚠ CONTRABAND</span>';
     }
@@ -1646,8 +1877,36 @@ function updateHUD(): void {
   document.getElementById('hud-job')!.innerHTML = bp
     ? `<span class="badge">${bp.theme === 'shuttle' ? 'SHUTTLE HOME' : 'INTERIOR'}</span> <strong>${bp.title}</strong> — Walk to glowing pads &amp; press [E] (or [F] to exit)${boostTag}`
     : job
-      ? `<span class="badge">${job.kind === 'smuggle' ? 'SMUGGLE' : 'CONTRACT'}</span> <strong>${job.title}</strong> → ${targetLabel} <span class="cr">(${Math.round(job.reward * getPayMult(job))} CR)</span>${jobExtra}${boostTag}`
-      : `<span class="badge">SANDBOX</span> Talk to district NPCs, trace exposed wiring, or drive east to Vespera!${boostTag}`;
+      ? `<span class="badge">${job.kind === 'smuggle' ? 'SMUGGLE' : job.kind === 'bounty' ? 'BOUNTY' : 'CONTRACT'}</span> <strong>${job.title}</strong> → ${targetLabel} <span class="cr">(${Math.round(job.reward * getPayMult(job))} CR)</span>${jobExtra}${boostTag}`
+      : `<span class="badge">SANDBOX</span> Click/[J] to fire, [X] EMP, [Shift] Dash — or explore Stella &amp; Vespera!${boostTag}`;
+
+  // Sync Combat Vitals HUD (Milestone 3.5)
+  const vitalsEl = document.getElementById('hud-vitals');
+  if (vitalsEl) vitalsEl.style.display = bp ? 'none' : 'flex';
+  const hpPct = Math.max(0, Math.min(100, state.hp));
+  const shdPct = Math.max(0, Math.min(100, (state.shield / 60) * 100));
+  const hullPct = Math.max(0, Math.min(100, state.vehHull));
+  const barHp = document.getElementById('bar-hp'); if (barHp) barHp.style.width = `${hpPct}%`;
+  const valHp = document.getElementById('val-hp'); if (valHp) valHp.textContent = `${Math.round(state.hp)}`;
+  const barShd = document.getElementById('bar-shd'); if (barShd) barShd.style.width = `${shdPct}%`;
+  const valShd = document.getElementById('val-shd'); if (valShd) valShd.textContent = `${Math.round(state.shield)}`;
+  const hullChip = document.getElementById('vital-hull');
+  if (hullChip) hullChip.style.display = (state.player.mounted || state.vehHull < 100) ? 'flex' : 'none';
+  const barHull = document.getElementById('bar-hull'); if (barHull) barHull.style.width = `${hullPct}%`;
+  const valHull = document.getElementById('val-hull'); if (valHull) valHull.textContent = `${Math.round(state.vehHull)}`;
+  const valStims = document.getElementById('val-stims'); if (valStims) valStims.textContent = `${state.stims}`;
+  const valWeap = document.getElementById('val-weapon');
+  if (valWeap) {
+    valWeap.textContent = state.player.mounted && sv
+      ? (sv.id === 'hover_car' ? 'Twin Plasma' : sv.id === 'hover_bike' ? 'Nose Blasters' : 'Bike Sidearm')
+      : getActiveWeapon().name.replace('Tidewater ', '').replace('Syndicate ', '');
+  }
+  const empBtn = document.getElementById('btn-emp');
+  if (empBtn) empBtn.textContent = empCooldown > 0 ? `EMP (${Math.ceil(empCooldown)}s)` : 'EMP [X]';
+  const tEmp = document.getElementById('tbtn-emp');
+  if (tEmp) tEmp.textContent = empCooldown > 0 ? `${Math.ceil(empCooldown)}s` : 'EMP';
+  const tFire = document.getElementById('tbtn-fire');
+  if (tFire) tFire.style.display = activeInteriorId ? 'none' : 'flex';
 
   const promptEl = document.getElementById('interact-prompt')!;
   if (nearest) { promptEl.textContent = nearest.label; promptEl.style.display = 'block'; }
@@ -1696,6 +1955,10 @@ function toggleMount(): void {
   if (!sv) return;
 
   if (!state.player.mounted) {
+    if (state.vehHull <= 0) {
+      toast('🔧 Vehicle hull is disabled (0/100)! Repair at Tidewater Garage or any Terminal for 45 CR.');
+      return;
+    }
     if (state.player.z > 0.35) {
       toast('Descend to street level to mount your vehicle.');
       return;
@@ -1758,6 +2021,10 @@ window.addEventListener('keydown', e => {
   if (k === 'e' || k === ' ') { e.preventDefault(); triggerInteract(); }
   else if (k === 'f') toggleMount();
   else if (k === 'v') cycleStreetVehicle();
+  else if (k === 'j') triggerPlayerFire();
+  else if (k === 'x') triggerEmpPulse();
+  else if (k === 'shift') triggerDodgeDash();
+  else if (k === 'h') useMedStim();
   else if (k === 'q') scene3d.camState.targetAzimuth -= Math.PI * 0.5;
   else if (k === 'r') scene3d.camState.targetAzimuth += Math.PI * 0.5;
   else if (k === 'o') {
@@ -1773,15 +2040,20 @@ window.addEventListener('keydown', e => {
 });
 window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 
-// Unified Pointer Camera Orbit (1 finger / mouse drag) & Pinch-to-Zoom (2 fingers)
-const camPointers = new Map<number, { x: number; y: number }>();
+// Unified Pointer Camera Orbit (1 finger / mouse drag), Pinch-to-Zoom (2 fingers), & Crisp Click-to-Shoot!
+const camPointers = new Map<number, { x: number; y: number; startX: number; startY: number; moved: number; btn: number }>();
 let lastPinchDist = 0;
 const canvasEl = scene3d.renderer.domElement;
+
+canvasEl.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  if (!modalBackdrop.classList.contains('open') && !activeInteriorId) triggerEmpPulse();
+});
 
 canvasEl.addEventListener('pointerdown', e => {
   if (modalBackdrop.classList.contains('open')) return;
   canvasEl.setPointerCapture(e.pointerId);
-  camPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  camPointers.set(e.pointerId, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, moved: 0, btn: e.button });
   if (camPointers.size === 2) {
     const pts = Array.from(camPointers.values());
     lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -1792,6 +2064,8 @@ canvasEl.addEventListener('pointermove', e => {
   const prev = camPointers.get(e.pointerId);
   if (!prev) return;
   const dx = e.clientX - prev.x;
+  const dy = e.clientY - prev.y;
+  prev.moved += Math.hypot(dx, dy);
   prev.x = e.clientX;
   prev.y = e.clientY;
   if (camPointers.size === 1) {
@@ -1807,8 +2081,14 @@ canvasEl.addEventListener('pointermove', e => {
 });
 
 const releaseCamPointer = (e: PointerEvent) => {
+  const rec = camPointers.get(e.pointerId);
   camPointers.delete(e.pointerId);
   if (camPointers.size < 2) lastPinchDist = 0;
+  // Crisp desktop left-click (< 7px movement) fires straight at the clicked 3D ground coordinate!
+  if (rec && rec.btn === 0 && e.pointerType === 'mouse' && rec.moved < 7 && !activeInteriorId && !modalBackdrop.classList.contains('open')) {
+    const aim = scene3d.screenToGrid(e.clientX, e.clientY, state.player.z);
+    if (aim) triggerPlayerFire(aim.x, aim.y);
+  }
 };
 canvasEl.addEventListener('pointerup', releaseCamPointer);
 canvasEl.addEventListener('pointercancel', releaseCamPointer);
@@ -1847,7 +2127,6 @@ function updateJoystickFromClient(clientX: number, clientY: number): void {
   }
   let nx = dx / maxR;
   let ny = dy / maxR;
-  // Subtle ±11° cardinal assist so steering straight along isometric streets & stairs feels effortless!
   const ang = Math.atan2(ny, nx);
   const nearestCard = Math.round(ang / (Math.PI * 0.5)) * (Math.PI * 0.5);
   if (Math.abs(ang - nearestCard) < 0.20) {
@@ -1916,14 +2195,22 @@ btnMobileMenu.onclick = () => {
   btnMobileMenu.textContent = open ? '✕ Close' : '☰ Menu';
 };
 
-// Right-hand Touch Buttons + Tappable Interact Prompt
+// Right-hand Touch Buttons + Tappable Interact Prompt + Combat Triggers
 document.getElementById('interact-prompt')!.onclick = () => triggerInteract();
 document.getElementById('tbtn-use')!.onclick = () => triggerInteract();
+document.getElementById('tbtn-fire')!.onclick = () => triggerPlayerFire();
+document.getElementById('tbtn-emp')!.onclick = () => triggerEmpPulse();
+document.getElementById('tbtn-dash')!.onclick = () => triggerDodgeDash();
 document.getElementById('tbtn-mount')!.onclick = () => toggleMount();
 document.getElementById('tbtn-swap')!.onclick = () => cycleStreetVehicle();
 document.getElementById('tbtn-rot-l')!.onclick = () => { scene3d.camState.targetAzimuth -= Math.PI * 0.5; };
 document.getElementById('tbtn-rot-r')!.onclick = () => { scene3d.camState.targetAzimuth += Math.PI * 0.5; };
 document.getElementById('tbtn-save')!.onclick = () => { closeDrawer(); openSaveModal(); };
+
+document.getElementById('btn-fire')!.onclick = () => triggerPlayerFire();
+document.getElementById('btn-emp')!.onclick = () => triggerEmpPulse();
+document.getElementById('btn-dash')!.onclick = () => triggerDodgeDash();
+document.getElementById('btn-stim')!.onclick = () => useMedStim();
 
 document.querySelectorAll<HTMLButtonElement>('[data-mood]').forEach(btn => {
   btn.onclick = () => {
@@ -1965,8 +2252,8 @@ if (existingAuto) {
   toast(`Resumed Auto-Save (${existingAuto.districtName}).`);
 } else {
   toast(autoTouch
-    ? 'Welcome to Stella Beach! Talk to district NPCs, trace exposed wires, or tap RIDE to mount up!'
-    : 'Welcome to Stella Beach! Talk to district NPCs, trace exposed wiring panels, or press [E] at glowing doorways!');
+    ? 'Welcome to Stella Beach! Tap FIRE to engage raiders, EMP to stun drones, or RIDE for vehicular combat!'
+    : 'Welcome to Stella Beach! Click or press [J] to fire, [X] for EMP pulse, [Shift] to dodge-dash, or [F] to mount up!');
 }
 updateHUD();
 
@@ -1984,6 +2271,19 @@ function tick(now: number): void {
   if (noodleBoostTimer > 0) noodleBoostTimer = Math.max(0, noodleBoostTimer - dt);
   if (smuggleScanCooldown > 0) smuggleScanCooldown -= dt;
   if (fragileBumpCooldown > 0) fragileBumpCooldown -= dt;
+  if (fireCooldown > 0) fireCooldown = Math.max(0, fireCooldown - dt);
+  if (empCooldown > 0) empCooldown = Math.max(0, empCooldown - dt);
+  if (dashCooldown > 0) dashCooldown = Math.max(0, dashCooldown - dt);
+  if (shieldRegenDelay > 0) shieldRegenDelay = Math.max(0, shieldRegenDelay - dt);
+  else if (state.shield < 60 && !activeInteriorId) {
+    state.shield = Math.min(60, state.shield + 9 * dt);
+  }
+  if (damageFlashTimer > 0) {
+    damageFlashTimer = Math.max(0, damageFlashTimer - dt);
+    damageFlashEl.style.opacity = `${Math.min(1, damageFlashTimer * 2.8)}`;
+  } else if (damageFlashEl.style.opacity !== '0') {
+    damageFlashEl.style.opacity = '0';
+  }
 
   // Timed Hot-Food Run live countdown
   const activeJobNow = JOB_TEMPLATES.find(j => j.id === state.activeJobId);
@@ -2040,9 +2340,22 @@ function tick(now: number): void {
     }
   }
 
+  // Dodge-Dash burst movement (invulnerable frames!)
+  if (dashActiveTimer > 0 && !activeInteriorId) {
+    dashActiveTimer = Math.max(0, dashActiveTimer - dt);
+    const sv = state.player.mounted ? getBestStreetVehicle() : null;
+    const dashSpd = (sv ? sv.speed * 1.9 : 11.5);
+    const nx = state.player.x + dashDirX * dashSpd * dt;
+    const ny = state.player.y + dashDirY * dashSpd * dt;
+    const rz = resolveWalkableZ(world, nx, ny, state.player.z, state.player.x, state.player.y, state.player.mounted, !!sv?.canCrossCanal, isCheckpointOpen());
+    if (typeof rz === 'number') {
+      state.player.x = nx; state.player.y = ny; state.player.z = rz;
+    }
+  }
+
   let ix = 0, iy = 0;
   let speedScale = 1;
-  if (!modalBackdrop.classList.contains('open') && !mountAnim && !liftAnim) {
+  if (!modalBackdrop.classList.contains('open') && !mountAnim && !liftAnim && dashActiveTimer <= 0) {
     if (keys.has('w') || keys.has('arrowup')) iy -= 1;
     if (keys.has('s') || keys.has('arrowdown')) iy += 1;
     if (keys.has('a') || keys.has('arrowleft')) ix -= 1;
@@ -2102,7 +2415,7 @@ function tick(now: number): void {
       }
       state.player.yaw = Math.atan2(wx, wy);
 
-      // Contraband Checkpoint Scanner Enforcement (Milestone 3.4)
+      // Contraband Checkpoint Scanner Enforcement (Milestone 3.4 + 3.5 Pursuit Drone!)
       if (
         activeJobNow?.kind === 'smuggle' &&
         !isSmuggleProtected() &&
@@ -2111,19 +2424,45 @@ function tick(now: number): void {
         state.player.y > 2.2 && state.player.y < 6.0 &&
         state.player.z < 0.5
       ) {
-        smuggleScanCooldown = 5.0;
-        if (state.credits >= 120) {
-          state.credits -= 120;
-          adjustFactionRep('bluffs_guild', -8);
-          toast('🚨 Directorate Checkpoint scan flagged your contraband! Paid 120 CR fine (-8 Directorate). Hack the Relay or equip a Signal Scrambler!');
-        } else {
-          state.activeJobId = null;
-          adjustFactionRep('bluffs_guild', -10);
-          toast('🚨 Contraband confiscated by Officer Hale! Hack the Relay Box or get a Signal Scrambler before crossing.');
-        }
+        smuggleScanCooldown = 6.5;
+        scene3d.combat.spawnPursuitDrone(13.6, 4.6);
+        adjustFactionRep('bluffs_guild', -8);
+        toast('🚨 Directorate Checkpoint scanner tripped! Pursuit Drone deployed — fight back with [Click/J], stun with [X] EMP, or run!');
         autoSave(); updateHUD();
       }
     }
+  }
+
+  // Update Street & Vehicular Combat Simulation (Milestone 3.5)
+  if (!activeInteriorId) {
+    const playerWanted =
+      (activeJobNow?.kind === 'smuggle' && !isSmuggleProtected()) ||
+      (state.factions.bluffs_guild ?? 0) < 0;
+    scene3d.combat.update({
+      dt,
+      t,
+      playerX: state.player.x,
+      playerY: state.player.y,
+      playerZ: state.player.z,
+      playerMounted: state.player.mounted,
+      playerInvuln: dashActiveTimer > 0,
+      playerWanted,
+      paused: modalBackdrop.classList.contains('open'),
+      onPlayerHit: (dmg) => handlePlayerHit(dmg),
+      onEnemyKilled: (ev) => {
+        state.credits += ev.rewardCr;
+        state.bountiesCleared += 1;
+        if (activeJobNow?.kind === 'bounty') {
+          jobKills += 1;
+          const req = activeJobNow.bountyTargetCount ?? 2;
+          toast(`💥 Neutralized ${ev.name} (+${ev.rewardCr} CR) · Bounty ${Math.min(jobKills, req)}/${req}!`);
+        } else {
+          toast(`💥 Neutralized ${ev.name} (+${ev.rewardCr} CR bounty)!`);
+        }
+        if (ev.factionOnKill && ev.repOnKill) adjustFactionRep(ev.factionOnKill, ev.repOnKill, true);
+        autoSave(); updateHUD();
+      }
+    });
   }
 
   for (const node of world.oreNodes) {

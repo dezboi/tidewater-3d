@@ -3,11 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Stella Beach &amp; Vespera Beach — Milestone 3 (Living City: NPCs, Traffic, Factions &amp; Wiring)</title>
+  <title>Stella Beach &amp; Vespera Beach — Milestone 3.5 (Street &amp; Vehicular Combat)</title>
   <link rel="stylesheet" href="/src/styles.css" />
 </head>
 <body>
   <div id="viewport"></div>
+  <div id="damage-flash"></div>
 
   <div class="hud-top">
     <div class="panel panel-stats">
@@ -28,6 +29,13 @@
   </div>
 
   <div id="hud-job" class="hud-job"></div>
+  <div id="hud-vitals" class="hud-vitals">
+    <div class="vital-chip"><span class="v-lbl">HP</span><div class="v-bar"><div id="bar-hp" class="v-fill hp" style="width:100%"></div></div><span id="val-hp" class="v-num">100</span></div>
+    <div class="vital-chip"><span class="v-lbl">SHD</span><div class="v-bar"><div id="bar-shd" class="v-fill shd" style="width:100%"></div></div><span id="val-shd" class="v-num">60</span></div>
+    <div class="vital-chip" id="vital-hull" style="display:none;"><span class="v-lbl">HULL</span><div class="v-bar"><div id="bar-hull" class="v-fill hull" style="width:100%"></div></div><span id="val-hull" class="v-num">100</span></div>
+    <button class="vital-stim-btn" id="btn-stim">✚ STIM [H] (<span id="val-stims">2</span>)</button>
+    <span class="vital-weap" id="val-weapon">K-9 Pulse</span>
+  </div>
   <div id="toasts"></div>
   <div id="interact-prompt"></div>
 
@@ -39,6 +47,9 @@
       <button class="btn amber" id="btn-board-shuttle" style="display:none;">Board Nomad Shuttle</button>
       <button class="btn" id="btn-mount">Mount / Enter [F]</button>
       <button class="btn" id="btn-cycle-veh">Swap Ride [V]</button>
+      <button class="btn combat-btn" id="btn-fire">Fire [Click/J]</button>
+      <button class="btn cyan" id="btn-emp">EMP [X]</button>
+      <button class="btn" id="btn-dash">Dash [Shift]</button>
       <button class="btn active" id="btn-ink">Ink Lines [O]</button>
       <button class="btn active" id="btn-cutaway">Cutaway: ON</button>
       <button class="btn" id="btn-grid">Grid [G]</button>
@@ -71,11 +82,14 @@
       <div class="touch-cam-row">
         <button class="touch-mini" id="tbtn-rot-l" aria-label="Rotate Camera Left">⟲</button>
         <button class="touch-mini" id="tbtn-rot-r" aria-label="Rotate Camera Right">⟳</button>
+        <button class="touch-mini cyan" id="tbtn-emp" aria-label="EMP Pulse">EMP</button>
+        <button class="touch-mini" id="tbtn-dash" aria-label="Dodge Dash">DASH</button>
         <button class="touch-mini amber" id="tbtn-save" aria-label="Save and Travel">MENU</button>
       </div>
       <div class="touch-action-row">
         <button class="touch-btn swap" id="tbtn-swap" style="display:none;">SWAP</button>
         <button class="touch-btn mount" id="tbtn-mount">RIDE</button>
+        <button class="touch-btn fire" id="tbtn-fire">FIRE</button>
         <button class="touch-btn use" id="tbtn-use">USE</button>
       </div>
     </div>

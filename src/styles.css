@@ -323,3 +323,87 @@ textarea { width: 100%; background: #0d131a; color: #a8d8e6; border: 1px solid r
   border: 1px solid rgba(199, 140, 255, 0.45);
   margin-left: 4px;
 }
+
+/* === MILESTONE 3.5: STREET & VEHICULAR COMBAT HUD & TOUCH CONTROLS === */
+#damage-flash {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  background: radial-gradient(circle, transparent 52%, rgba(255, 54, 76, 0.52) 100%);
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+.hud-vitals {
+  position: fixed;
+  top: 96px;
+  left: 12px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  background: rgba(14, 21, 29, 0.86);
+  border: 1px solid rgba(92, 238, 247, 0.28);
+  border-radius: 7px;
+  backdrop-filter: blur(6px);
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+}
+.vital-chip { display: flex; align-items: center; gap: 5px; }
+.v-lbl { font-size: 10px; color: #8bb3c7; font-weight: 700; }
+.v-bar { width: 56px; height: 7px; background: rgba(255, 255, 255, 0.12); border-radius: 4px; overflow: hidden; }
+.v-fill { height: 100%; border-radius: 4px; transition: width 0.16s ease; }
+.v-fill.hp { background: linear-gradient(90deg, #e04f5f, #5ce08a); }
+.v-fill.shd { background: linear-gradient(90deg, #3fb8e8, #6ff7ff); }
+.v-fill.hull { background: linear-gradient(90deg, #d97c29, #f7cf63); }
+.v-num { min-width: 24px; color: #e8f3fa; font-weight: 700; }
+.vital-stim-btn {
+  background: rgba(82, 226, 134, 0.16);
+  border: 1px solid rgba(82, 226, 134, 0.5);
+  color: #8fffb8;
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-family: ui-monospace, monospace;
+  cursor: pointer;
+}
+.vital-stim-btn:hover { background: rgba(82, 226, 134, 0.28); }
+.vital-weap { color: #f5ca64; font-weight: 700; font-size: 10.5px; }
+.btn.combat-btn {
+  background: rgba(235, 76, 92, 0.2);
+  border-color: rgba(255, 96, 112, 0.55);
+  color: #ff9aa6;
+}
+.btn.combat-btn:hover { background: rgba(235, 76, 92, 0.34); }
+.touch-btn.fire {
+  width: 60px;
+  height: 60px;
+  flex: 0 0 60px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 110, 125, 0.92), rgba(185, 34, 52, 0.92));
+  border-color: rgba(255, 155, 165, 0.85);
+  color: #fff;
+  box-shadow: 0 0 14px rgba(255, 76, 98, 0.45);
+}
+.touch-mini.cyan {
+  border-color: rgba(92, 238, 247, 0.55);
+  color: #79f2ff;
+}
+@media (max-width: 720px) {
+  .hud-vitals {
+    top: 86px;
+    left: 8px;
+    right: 8px;
+    padding: 4px 8px;
+    gap: 6px;
+    font-size: 10px;
+  }
+  #toasts {
+    top: 120px;
+  }
+  .v-bar { width: 40px; }
+  .vital-weap { display: none; }
+}

@@ -15,6 +15,7 @@ import { AtmosphereFX, createBloomSprite } from './AtmosphereFX';
 import { PlayerAnimator, type PlayerAnimMode } from './PlayerAnimator';
 import { InteriorSceneManager, type InteriorBlueprint } from './InteriorScene';
 import { LivingCity3D } from './LivingCity3D';
+import { CombatSystem3D } from './CombatSystem3D';
 
 export const TILE = 2.0;
 export const FLOOR_H = 1.9;
@@ -91,6 +92,8 @@ export class ThreeScene {
   private exteriorGroup = new THREE.Group();
   private doorMarkers = new Map<string, THREE.Mesh>();
   livingCity!: LivingCity3D;
+  combat!: CombatSystem3D;
+  private aimRaycaster = new THREE.Raycaster();
 
   mountedChunks = new Map<string, MountedChunk>();
   private lastStreamCenter = '';
@@ -179,6 +182,8 @@ export class ThreeScene {
     this.scene.add(this.interiors.root);
     this.livingCity = new LivingCity3D(this.mats);
     this.exteriorGroup.add(this.livingCity.root);
+    this.combat = new CombatSystem3D(this.mats);
+    this.exteriorGroup.add(this.combat.root);
 
     this.fadeSlumsMat = new THREE.MeshStandardMaterial({
       color: '#7b8b96', transparent: true, opacity: 0.22, depthWrite: false, roughness: 0.3
@@ -207,6 +212,20 @@ export class ThreeScene {
 
   gridToWorld(gx: number, gy: number, gz = 0): THREE.Vector3 {
     return new THREE.Vector3(gx * TILE, gz * FLOOR_H, gy * TILE);
+  }
+
+  screenToGrid(clientX: number, clientY: number, zPlane = 0): { x: number; y: number } | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.aimRaycaster.setFromCamera(ndc, this.camera);
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(zPlane * FLOOR_H + 0.85));
+    const hit = new THREE.Vector3();
+    if (!this.aimRaycaster.ray.intersectPlane(plane, hit)) return null;
+    return { x: hit.x / TILE + 0.5, y: hit.z / TILE + 0.5 };
   }
 
   private onResize(): void {

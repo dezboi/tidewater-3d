@@ -24,12 +24,12 @@
 - [x] **3.3 Deeper Wall-Console & Exposed Wiring Systems** (traced 3D glowing wire runs + interactive 4-relay circuit panels unlocking the Bluffs Checkpoint, Sleep Pods Hydraulic Rooftop Lift, and walkable cutaway **Underground Fixer Vault**)
 - [x] **3.4 Expanded Odd Jobs & Smuggling Loop** (timed hot-food runs, fragile cargo integrity, 3-stop courier chains, contraband Checkpoint scans, and physical 3D salvage pod recovery)
 
-## Milestone 3.5 — Street & Vehicular Combat (NEXT)
-- [ ] **3.5.1 On-Foot Combat & Survival** (isometric aim/fire sidearm & EMP stun-pulse, mobile auto-aim FIRE button, dodge-dash, player HP/shields, med-stims)
-- [ ] **3.5.2 Hostile Faction Threats & Patrols** (Directorate security drones when caught smuggling or hostile, alley scrap-raiders, Syndicate turf enforcers)
-- [ ] **3.5.3 Vehicular Combat & Viaduct Chases** (mounted Hover Bike/Car blasters, EMP bursts, Coastal Viaduct pursuit skirmishes, Tidewater Garage hull repairs)
+## Milestone 3.5 — Street & Vehicular Combat ✅ COMPLETE
+- [x] **3.5.1 On-Foot Combat & Survival** (`src/engine/CombatSystem3D.ts`: mouse-click/keyboard `[J]` firing, mobile auto-aim `FIRE` button, `[X]` EMP stun-pulse, `[Shift]` dodge-dash, HP/Shield/Hull vitals HUD, `[H]` Med-Stims, Terminal Armory & weapons)
+- [x] **3.5.2 Hostile Faction Threats & Patrols** (Alley Scrap-Raiders, Syndicate Turf Enforcers, Directorate Security Drones + dynamic Pursuit Drones on contraband scan)
+- [x] **3.5.3 Vehicular Combat & Viaduct Chases** (automatic Bike sidearm, Hover Bike Twin Nose Blasters & Hover Car Heavy Twin Plasma Cannons, Coastal Viaduct Pursuit Interceptors, chassis repairs at Garage/Terminals)
 
-## Milestone 4 — Playable Off-World Biomes & Active Mining
+## Milestone 4 — Playable Off-World Biomes & Active Mining (NEXT)
 - [ ] **4.1 Playable Off-World Mini-Maps**
 - [ ] **4.2 Active Mining & Scanning Gameplay**
 - [ ] **4.3 Environmental Hazards, Ruin Defense Turrets & Ancient Ruins**

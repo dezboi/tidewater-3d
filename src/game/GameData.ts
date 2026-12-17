@@ -35,7 +35,7 @@ export interface ArtifactDef {
 
 export type FactionId = 'dock_union' | 'stacks_syndicate' | 'bluffs_guild' | 'archivist_order';
 
-export type JobKind = 'standard' | 'timed' | 'fragile' | 'chain' | 'smuggle' | 'salvage';
+export type JobKind = 'standard' | 'timed' | 'fragile' | 'chain' | 'smuggle' | 'salvage' | 'bounty';
 
 export interface JobStop {
   name: string;
@@ -59,6 +59,7 @@ export interface JobDef {
   timeLimitSec?: number;
   speedBonus?: number;
   pristineBonus?: number;
+  bountyTargetCount?: number;
   stops?: JobStop[];
   salvagePos?: { x: number; y: number; z: number; label: string };
   requiresBluffs?: boolean;
@@ -94,9 +95,11 @@ export const ARTIFACTS: ArtifactDef[] = [
 export const JOB_TEMPLATES: JobDef[] = [
   { id: 'job_capacitor', title: 'Patched Capacitor Run', toName: 'Stella Crossroads Dispatch', targetTerminal: 'term_crossroads', reward: 115, kind: 'standard', faction: 'dock_union', repReward: 10, desc: 'Haul a jury-rigged surge capacitor from Tidewater Docks before the substation browns out.' },
   { id: 'job_hot_ramen', title: 'Timed Hot-Food Run: Burner Bowls', toName: 'Tidewater Garage Console', targetTerminal: 'term_tidewater', reward: 110, kind: 'timed', faction: 'dock_union', repReward: 10, timeLimitSec: 48, speedBonus: 65, desc: 'Dock crew pays a +65 CR heat bonus if you slam these sealed broth canisters down before they go lukewarm.' },
+  { id: 'job_raider_sweep', title: 'Bounty: Clear Alley Scrap-Raiders', toName: 'Tidewater Garage Console', targetTerminal: 'term_tidewater', reward: 240, kind: 'bounty', faction: 'dock_union', repReward: 14, bountyTargetCount: 3, desc: 'Neutralize 3 hostile scrap-raiders, drones, or enforcers harassing Stella Beach docks and alleys, then report in.' },
+  { id: 'job_viaduct_bounty', title: 'Viaduct Pursuit: Disable Interceptors', toName: 'Vespera Boardwalk Transit', targetTerminal: 'term_vespera_customs', reward: 390, kind: 'bounty', faction: 'stacks_syndicate', repReward: 16, rivalFaction: 'bluffs_guild', rivalRepDelta: -8, bountyTargetCount: 2, interCity: true, desc: 'Mount your Bike/Hover-Car and knock out 2 hostile pursuit units along the Coastal Viaduct Highway!' },
   { id: 'job_salvage_buoy', title: 'Harbor Salvage Recovery', toName: 'Tidewater Garage Console', targetTerminal: 'term_tidewater', reward: 185, kind: 'salvage', faction: 'dock_union', repReward: 12, salvagePos: { x: 5.4, y: 13.6, z: 0, label: 'Sunken Harbor Blackbox Pod' }, desc: 'Pull a waterlogged tug blackbox off Tidewater quay before corporate scrap-drones tag it.' },
   { id: 'job_archivist_signal', title: 'Relic Signal Dump Recovery', toName: 'Rooftop Telemetry Console', targetTerminal: 'term_sleep_upper', reward: 245, kind: 'salvage', faction: 'archivist_order', repReward: 18, rivalFaction: 'bluffs_guild', rivalRepDelta: -6, salvagePos: { x: 17.5, y: 10.5, z: 0, label: 'Pre-Collapse Signal Relay Core' }, desc: 'Pull an encrypted Founders signal core near Quarry road and upload it on the tier-2 Sleep Pods roof.' },
-  { id: 'job_smuggle_bluffs', title: 'Contraband Run: Ghost Chips', toName: 'Stella Bluffs Exchange', targetTerminal: 'term_bluffs', reward: 360, kind: 'smuggle', faction: 'stacks_syndicate', repReward: 18, rivalFaction: 'bluffs_guild', rivalRepDelta: -10, requiresBluffs: true, desc: 'Slip unserialized neural chips past Bluffs Checkpoint. Hack the Relay Box, pay off Hale, or run a Signal Scrambler.' },
+  { id: 'job_smuggle_bluffs', title: 'Contraband Run: Ghost Chips', toName: 'Stella Bluffs Exchange', targetTerminal: 'term_bluffs', reward: 360, kind: 'smuggle', faction: 'stacks_syndicate', repReward: 18, rivalFaction: 'bluffs_guild', rivalRepDelta: -10, requiresBluffs: true, desc: 'Slip unserialized neural chips past Bluffs Checkpoint. Hack the Relay Box, pay off Hale, or fight through drones!' },
   { id: 'job_fragile_optics', title: 'Fragile Cargo: Bluffs Lenses', toName: 'Vespera Boardwalk Transit', targetTerminal: 'term_vespera_customs', reward: 340, kind: 'fragile', faction: 'bluffs_guild', repReward: 14, pristineBonus: 90, interCity: true, desc: 'Directorate-sealed optical prisms bound for Vespera. Zero bumps means a +90 CR pristine payout.' },
   { id: 'job_courier_chain', title: 'Multi-Stop Express Chain (3 Stops)', toName: 'Vespera Orbital Hangar', targetTerminal: 'term_vespera_spaceport', reward: 540, kind: 'chain', faction: 'dock_union', repReward: 18, interCity: true, stops: [{ name: 'Crossroads Dispatch', targetTerminal: 'term_crossroads' }, { name: 'Vespera Boardwalk Customs', targetTerminal: 'term_vespera_customs' }, { name: 'Vespera Orbital Hangar', targetTerminal: 'term_vespera_spaceport' }], desc: 'Three-leg freight run: sign off at Crossroads, clear Vespera Customs, and drop at the Orbital Hangar.' },
   { id: 'job_vespera_express', title: 'Spaceport Thruster Injectors', toName: 'Vespera Orbital Hangar', targetTerminal: 'term_vespera_spaceport', reward: 420, kind: 'standard', faction: 'bluffs_guild', repReward: 12, interCity: true, desc: 'Burn east across the Coastal Viaduct to deliver replacement thruster injectors to Vespera Spaceport.' },
@@ -541,3 +544,203 @@ export const ROOFTOP_LIFT: RooftopLiftDef = {
 
 
 
+
+// ============================================================================
+// MILESTONE 3.5 — STREET & VEHICULAR COMBAT: WEAPONS & HOSTILE SPAWNS
+// ============================================================================
+
+export type WeaponId = 'pulse_pistol' | 'arc_carbine' | 'plasma_repeater';
+
+export interface WeaponDef {
+  id: WeaponId;
+  name: string;
+  cost: number;
+  damage: number;
+  cooldown: number;
+  range: number;
+  boltSpeed: number;
+  boltsPerShot: number;
+  color: string;
+  desc: string;
+}
+
+export const WEAPONS: WeaponDef[] = [
+  {
+    id: 'pulse_pistol',
+    name: 'K-9 Pulse Sidearm',
+    cost: 0,
+    damage: 20,
+    cooldown: 0.26,
+    range: 10.5,
+    boltSpeed: 22,
+    boltsPerShot: 1,
+    color: '#5ceef7',
+    desc: 'Standard courier pulse pistol. Crisp, reliable kinetic-ion bolts.'
+  },
+  {
+    id: 'arc_carbine',
+    name: 'Tidewater Twin-Arc Carbine',
+    cost: 320,
+    damage: 18,
+    cooldown: 0.24,
+    range: 12.5,
+    boltSpeed: 26,
+    boltsPerShot: 2,
+    color: '#72ffda',
+    desc: 'Fires twin parallel arc bolts that shred drone shields and street armor.'
+  },
+  {
+    id: 'plasma_repeater',
+    name: 'Syndicate Heavy Plasma Repeater',
+    cost: 640,
+    damage: 36,
+    cooldown: 0.30,
+    range: 14.0,
+    boltSpeed: 28,
+    boltsPerShot: 1,
+    color: '#f5b942',
+    desc: 'Overclocked black-market plasma cannon built for stopping Directorate interceptors.'
+  }
+];
+
+export type EnemyKind = 'scrap_raider' | 'syndicate_enforcer' | 'directorate_drone' | 'pursuit_interceptor';
+
+export interface EnemySpawnDef {
+  id: string;
+  kind: EnemyKind;
+  name: string;
+  x: number;
+  y: number;
+  patrolMinX: number;
+  patrolMaxX: number;
+  patrolMinY: number;
+  patrolMaxY: number;
+  maxHp: number;
+  maxShield: number;
+  damage: number;
+  speed: number;
+  aggroRange: number;
+  rewardCr: number;
+  factionOnKill?: FactionId;
+  repOnKill?: number;
+  /** If true, only turns hostile when player is smuggling, hostile with Directorate, or shoots first */
+  lawEnforcement?: boolean;
+}
+
+export const ENEMY_SPAWNS: EnemySpawnDef[] = [
+  {
+    id: 'raider_dock_east',
+    kind: 'scrap_raider',
+    name: 'Dockside Scrap-Raider',
+    x: 8.6,
+    y: 13.6,
+    patrolMinX: 6.8,
+    patrolMaxX: 10.2,
+    patrolMinY: 12.8,
+    patrolMaxY: 14.8,
+    maxHp: 62,
+    maxShield: 0,
+    damage: 9,
+    speed: 2.3,
+    aggroRange: 5.4,
+    rewardCr: 45,
+    factionOnKill: 'dock_union',
+    repOnKill: 4
+  },
+  {
+    id: 'raider_quarry_road',
+    kind: 'scrap_raider',
+    name: 'Quarry Ambush Raider',
+    x: 17.6,
+    y: 12.2,
+    patrolMinX: 16.4,
+    patrolMaxX: 20.4,
+    patrolMinY: 10.6,
+    patrolMaxY: 13.8,
+    maxHp: 68,
+    maxShield: 15,
+    damage: 10,
+    speed: 2.4,
+    aggroRange: 5.8,
+    rewardCr: 55,
+    factionOnKill: 'dock_union',
+    repOnKill: 5
+  },
+  {
+    id: 'enforcer_south_alley',
+    kind: 'syndicate_enforcer',
+    name: 'Rogue Turf Enforcer',
+    x: 14.8,
+    y: 14.2,
+    patrolMinX: 13.2,
+    patrolMaxX: 15.6,
+    patrolMinY: 13.2,
+    patrolMaxY: 15.2,
+    maxHp: 85,
+    maxShield: 25,
+    damage: 12,
+    speed: 2.5,
+    aggroRange: 5.2,
+    rewardCr: 70,
+    factionOnKill: 'dock_union',
+    repOnKill: 5
+  },
+  {
+    id: 'drone_checkpoint',
+    kind: 'directorate_drone',
+    name: 'Directorate Patrol Drone',
+    x: 14.2,
+    y: 4.5,
+    patrolMinX: 12.6,
+    patrolMaxX: 17.2,
+    patrolMinY: 3.4,
+    patrolMaxY: 5.6,
+    maxHp: 56,
+    maxShield: 35,
+    damage: 11,
+    speed: 3.2,
+    aggroRange: 6.4,
+    rewardCr: 65,
+    factionOnKill: 'stacks_syndicate',
+    repOnKill: 5,
+    lawEnforcement: true
+  },
+  {
+    id: 'interceptor_viaduct_west',
+    kind: 'pursuit_interceptor',
+    name: 'Viaduct Pursuit Interceptor',
+    x: 31.0,
+    y: 11.4,
+    patrolMinX: 25.0,
+    patrolMaxX: 40.0,
+    patrolMinY: 10.2,
+    patrolMaxY: 11.6,
+    maxHp: 110,
+    maxShield: 45,
+    damage: 14,
+    speed: 5.4,
+    aggroRange: 9.5,
+    rewardCr: 135,
+    factionOnKill: 'stacks_syndicate',
+    repOnKill: 7
+  },
+  {
+    id: 'interceptor_viaduct_east',
+    kind: 'pursuit_interceptor',
+    name: 'Viaduct Heavy Enforcer',
+    x: 47.0,
+    y: 10.4,
+    patrolMinX: 39.0,
+    patrolMaxX: 55.0,
+    patrolMinY: 10.2,
+    patrolMaxY: 11.6,
+    maxHp: 125,
+    maxShield: 55,
+    damage: 15,
+    speed: 5.8,
+    aggroRange: 9.8,
+    rewardCr: 155,
+    factionOnKill: 'stacks_syndicate',
+    repOnKill: 8
+  }
+];

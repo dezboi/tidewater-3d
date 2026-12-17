@@ -32,6 +32,12 @@ export interface SaveDataV1 {
   factions?: Record<string, number>;
   solvedPanels?: string[];
   checkpointPass?: boolean;
+  hp?: number;
+  vehHull?: number;
+  stims?: number;
+  ownedWeapons?: string[];
+  activeWeaponId?: string;
+  bountiesCleared?: number;
 }
 
 export interface SlotSummary {

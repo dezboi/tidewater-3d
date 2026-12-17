@@ -26,6 +26,9 @@ export interface SaveDataV1 {
   collectedArtifacts: string[];
   equippedArtifacts: string[];
   marketPrices: Record<string, number>;
+  refinedOres?: Record<string, number>;
+  shuttleUpgrades?: string[];
+  shuttleLightMode?: 'warm' | 'cyan';
 }
 
 export interface SlotSummary {

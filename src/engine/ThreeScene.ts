@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CHUNK_SIZE, type GroundType } from '../schema/BlockChunk';
 import { getGroundAt, type CompiledChunk, type LoadedWorld } from './WorldLoader';
-import { ARTIFACTS, ORES } from '../game/GameData';
+import { ARTIFACTS, INTERIOR_DOORS, ORES, type InteriorId } from '../game/GameData';
 import { createMaterialLibrary, type MaterialSet } from './MaterialLibrary';
 import {
   buildBluffsHoverCar,
@@ -13,6 +13,7 @@ import {
 } from './VehicleBuilder';
 import { AtmosphereFX, createBloomSprite } from './AtmosphereFX';
 import { PlayerAnimator, type PlayerAnimMode } from './PlayerAnimator';
+import { InteriorSceneManager, type InteriorBlueprint } from './InteriorScene';
 
 export const TILE = 2.0;
 export const FLOOR_H = 1.9;
@@ -55,6 +56,7 @@ export class ThreeScene {
   scene: THREE.Scene;
   camera: THREE.OrthographicCamera;
   world: LoadedWorld;
+  interiors!: InteriorSceneManager;
 
   camState = {
     azimuth: Math.PI * 0.25,
@@ -85,6 +87,8 @@ export class ThreeScene {
   private geos!: Record<string, THREE.BufferGeometry>;
   private edgeBoxGeo!: THREE.EdgesGeometry;
   private atmosphere: AtmosphereFX;
+  private exteriorGroup = new THREE.Group();
+  private doorMarkers = new Map<string, THREE.Mesh>();
 
   mountedChunks = new Map<string, MountedChunk>();
   private lastStreamCenter = '';
@@ -137,6 +141,7 @@ export class ThreeScene {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#111821');
     this.scene.fog = new THREE.FogExp2('#111821', 0.0068);
+    this.scene.add(this.exteriorGroup);
 
     const aspect = initW / initH;
     const effFrustum = aspect < 1 ? this.frustum / Math.max(0.62, Math.sqrt(aspect)) : this.frustum;
@@ -168,6 +173,9 @@ export class ThreeScene {
     this.scene.add(this.rimLight);
 
     this.mats = createMaterialLibrary();
+    this.interiors = new InteriorSceneManager(this.mats);
+    this.scene.add(this.interiors.root);
+
     this.fadeSlumsMat = new THREE.MeshStandardMaterial({
       color: '#7b8b96', transparent: true, opacity: 0.22, depthWrite: false, roughness: 0.3
     });
@@ -255,8 +263,8 @@ export class ThreeScene {
 
     for (const [key, handle] of this.mountedChunks) {
       if (!desired.has(key)) {
-        this.scene.remove(handle.group);
-        this.scene.remove(handle.gridLine);
+        this.exteriorGroup.remove(handle.group);
+        this.exteriorGroup.remove(handle.gridLine);
         for (const d of handle.disposables) d.dispose();
         this.mountedChunks.delete(key);
       }
@@ -740,8 +748,8 @@ export class ThreeScene {
     gridLine.visible = this.chunkGridVisible;
     disposables.push(lineGeo, lineMat);
 
-    this.scene.add(group);
-    this.scene.add(gridLine);
+    this.exteriorGroup.add(group);
+    this.exteriorGroup.add(gridLine);
     return { key: cc.key, group, gridLine, inkLines, lights, bloomSprites, radars, fans, boats, hoverCars, craneBooms, consoles, cutaways, disposables };
   }
 
@@ -777,7 +785,7 @@ export class ThreeScene {
     pHoverCar.group.visible = false;
     this.parkedVehicleRigs = { bike: pBike, hover_bike: pHoverBike, hover_car: pHoverCar };
     this.parkedVehicleGroup.add(pBike.group, pHoverBike.group, pHoverCar.group);
-    this.scene.add(this.parkedVehicleGroup);
+    this.exteriorGroup.add(this.parkedVehicleGroup);
 
     // Sculpted Pad Ships at VESPERA BEACH ORBITAL SPACEPORT (74.5, 3.5)
     const padPos = this.gridToWorld(74.5, 3.5, 0);
@@ -790,7 +798,25 @@ export class ThreeScene {
     starshipRig.group.visible = false;
 
     this.padShipRigs = { shuttle: shuttleRig, starship: starshipRig };
-    this.scene.add(shuttleRig.group, starshipRig.group);
+    this.exteriorGroup.add(shuttleRig.group, starshipRig.group);
+
+    // Glowing Exterior Doorway Threshold Markers (Milestone 2.1 & 2.2!)
+    for (const door of INTERIOR_DOORS) {
+      const wp = this.gridToWorld(door.x - 0.5, door.y - 0.5, door.z);
+      const dRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.42, 0.58, 22),
+        new THREE.MeshBasicMaterial({
+          color: door.theme === 'shuttle' ? '#f5ca64' : '#5ceef7',
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.78
+        })
+      );
+      dRing.rotation.x = -Math.PI * 0.5;
+      dRing.position.set(wp.x, wp.y + 0.04, wp.z);
+      this.exteriorGroup.add(dRing);
+      this.doorMarkers.set(door.id, dRing);
+    }
 
     // Collectible Artifacts
     for (const a of ARTIFACTS) {
@@ -800,7 +826,7 @@ export class ThreeScene {
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.04, 8, 18), this.mats.cyan); ring.position.y = 0.85; ring.rotation.x = Math.PI * 0.4;
       const glow = createBloomSprite(this.mats.glowAmberTex, 1.8, 1.8, 0.58); glow.position.y = 0.85;
       grp.add(gem, ring, glow); grp.position.copy(wp);
-      this.scene.add(grp);
+      this.exteriorGroup.add(grp);
       this.artifactVisuals.set(a.id, grp);
     }
 
@@ -810,7 +836,34 @@ export class ThreeScene {
     cone.rotation.x = Math.PI;
     this.waypointMarker.add(cone);
     this.waypointMarker.visible = false;
-    this.scene.add(this.waypointMarker);
+    this.exteriorGroup.add(this.waypointMarker);
+  }
+
+  enterInterior(id: InteriorId): InteriorBlueprint {
+    const bp = this.interiors.load(id);
+    this.exteriorGroup.visible = false;
+    this.atmosphere.setRainEnabled(false);
+    this.scene.background = new THREE.Color(bp.bgColor);
+    (this.scene.fog as THREE.FogExp2).color.set(bp.bgColor);
+    this.sunLight.intensity = bp.theme === 'bluffs' ? 1.55 : 1.05;
+    this.hemiLight.intensity = bp.theme === 'bluffs' ? 0.95 : 0.65;
+    this.camState.targetAzimuth = Math.PI * 0.25;
+    this.camState.azimuth = Math.PI * 0.25;
+    const vw = Math.max(1, this.renderer.domElement.clientWidth || window.innerWidth);
+    const vh = Math.max(1, this.renderer.domElement.clientHeight || window.innerHeight);
+    const portraitScale = vw / vh < 0.75 ? 0.72 : 1.0;
+    this.camState.zoom = bp.defaultZoom * portraitScale;
+    const sp = this.interiors.interiorToWorld(bp.spawn.x, bp.spawn.y);
+    this.camState.target.set(sp.x * 0.4, 0.85, sp.z * 0.4);
+    this.prevPlayerPos.copy(sp);
+    return bp;
+  }
+
+  exitInterior(): void {
+    this.interiors.unload();
+    this.exteriorGroup.visible = true;
+    this.camState.zoom = 1.0;
+    this.setMood(this.mood);
   }
 
   setChunkGridVisible(visible: boolean): void {
@@ -891,6 +944,10 @@ export class ThreeScene {
     checkpointOpen: boolean;
     circuits: { checkpoint: boolean; crane: boolean; relay: boolean };
     collectedArtifacts: Set<string>;
+    equippedArtifacts: Set<string>;
+    shuttleUpgrades: Set<string>;
+    shuttleLightMode: 'warm' | 'cyan';
+    activeInteriorId: InteriorId | null;
     activeTargetPos: { x: number; y: number; z: number } | null;
     dt: number;
     t: number;
@@ -898,10 +955,84 @@ export class ThreeScene {
     const {
       player, bestStreetVehicleId, bestPadShipId, onStairs, interactPulse,
       mountAnim, parkedVehicle, checkpointOpen, circuits, collectedArtifacts,
+      equippedArtifacts, shuttleUpgrades, shuttleLightMode, activeInteriorId,
       activeTargetPos, dt, t
     } = params;
 
+    // === MILESTONE 2: WALKABLE 3D CUTAWAY INTERIOR MODE ===
+    if (activeInteriorId && this.interiors.activeBlueprint) {
+      const pp = this.interiors.interiorToWorld(player.x, player.y);
+      const horizDist = Math.hypot(pp.x - this.prevPlayerPos.x, pp.z - this.prevPlayerPos.z);
+      const horizSpeed = dt > 0.0001 ? horizDist / dt : 0;
+
+      let yawDelta = player.yaw - this.prevYaw;
+      if (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+      if (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+      const rawSteer = dt > 0.0001 ? Math.max(-1, Math.min(1, (yawDelta / dt) * 0.18)) : 0;
+      this.steerSmooth += (rawSteer - this.steerSmooth) * Math.min(1, dt * 10);
+
+      this.playerGroup.position.set(pp.x, 0, pp.z);
+      this.playerGroup.rotation.set(0, player.yaw, 0);
+      this.playerAnimator.root.visible = true;
+      this.playerRing.visible = true;
+      for (const rig of Object.values(this.streetVehicleRigs)) rig.group.visible = false;
+
+      this.playerAnimator.update({
+        mode: horizSpeed > 0.25 ? 'walk' : 'idle',
+        speed: horizSpeed / TILE,
+        steer: this.steerSmooth,
+        transitionT: 0,
+        interactPulse,
+        dt,
+        t
+      });
+
+      this.interiors.update({
+        collectedArtifacts,
+        equippedArtifacts,
+        shuttleUpgrades,
+        shuttleLightMode,
+        bestStreetVehicleId,
+        dt,
+        t
+      });
+
+      this.prevPlayerPos.copy(pp);
+      this.prevYaw = player.yaw;
+
+      // Gently frame the cutaway room around the player
+      this.camState.target.lerp(new THREE.Vector3(pp.x * 0.55, 0.9, pp.z * 0.55), Math.min(1, dt * 5.5));
+      this.camState.azimuth += (this.camState.targetAzimuth - this.camState.azimuth) * Math.min(1, dt * 8);
+      this.sunLight.position.set(16, 26, 18);
+      this.sunLight.target.position.set(0, 0, 0);
+
+      const dist = 42;
+      const cx = this.camState.target.x + Math.cos(this.camState.elevation) * Math.sin(this.camState.azimuth) * dist;
+      const cy = this.camState.target.y + Math.sin(this.camState.elevation) * dist;
+      const cz = this.camState.target.z + Math.cos(this.camState.elevation) * Math.cos(this.camState.azimuth) * dist;
+      this.camera.position.set(cx, cy, cz);
+      this.camera.lookAt(this.camState.target);
+      this.camera.zoom = this.camState.zoom;
+      this.camera.updateProjectionMatrix();
+
+      this.renderer.render(this.scene, this.camera);
+      return { mounted: this.mountedChunks.size, total: this.world.chunks.length, calls: this.renderer.info.render.calls };
+    }
+
     const streamInfo = this.updateStreamedChunks(player.x, player.y);
+
+    // Pulse enterable exterior doorway threshold pads
+    for (const door of INTERIOR_DOORS) {
+      const m = this.doorMarkers.get(door.id);
+      if (!m) continue;
+      const chunkLoaded = this.mountedChunks.has(`${Math.floor(door.x / CHUNK_SIZE)},${Math.floor(door.y / CHUNK_SIZE)}`);
+      const allowed = !door.requiresShuttle || bestPadShipId !== null;
+      m.visible = chunkLoaded && allowed;
+      if (m.visible) {
+        const sc = 0.92 + Math.sin(t * 3.5 + door.x) * 0.1;
+        m.scale.set(sc, sc, 1);
+      }
+    }
 
     // Animate caustic ocean & canal water UV scroll!
     this.mats.waterTex.offset.x = t * 0.045;

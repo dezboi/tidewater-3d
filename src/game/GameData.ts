@@ -76,3 +76,130 @@ export const JOB_TEMPLATES: JobDef[] = [
   { id: 'job_noodles', title: 'Hot Noodles to Docks', toName: 'Tidewater Garage Console', targetTerminal: 'term_tidewater', reward: 95, desc: 'Bring sealed thermal bowls down to the Stella Beach harbor crew.' },
   { id: 'job_manifest', title: 'Quarry Assay Manifest', toName: 'Stella Quarry Console', targetTerminal: 'term_quarry', reward: 145, desc: 'Deliver ore grading chips out to Stella Beach Basalt Quarry.' }
 ];
+
+// ============================================================================
+// MILESTONE 2 — WALKABLE INTERIORS, NOMAD SHUTTLE UPGRADES & EXPEDITIONS
+// ============================================================================
+
+export type InteriorId =
+  | 'sleep_pod'
+  | 'tidewater_garage'
+  | 'noodle_diner'
+  | 'bluffs_exchange'
+  | 'spaceport_concourse'
+  | 'nomad_shuttle';
+
+export interface InteriorDoorDef {
+  id: InteriorId;
+  name: string;
+  city: string;
+  x: number;
+  y: number;
+  z: number;
+  theme: 'slums' | 'bluffs' | 'shuttle';
+  requiresShuttle?: boolean;
+}
+
+export const INTERIOR_DOORS: InteriorDoorDef[] = [
+  { id: 'tidewater_garage', name: 'Tidewater Express Garage', city: 'Stella Beach', x: 2.5, y: 9.15, z: 0, theme: 'slums' },
+  { id: 'sleep_pod', name: 'Starter Sleep Pod #04', city: 'Stella Beach', x: 5.5, y: 3.15, z: 0, theme: 'slums' },
+  { id: 'noodle_diner', name: 'Stacks Noodle Diner', city: 'Stella Beach', x: 2.5, y: 6.15, z: 0, theme: 'slums' },
+  { id: 'bluffs_exchange', name: 'The Bluffs Exchange', city: 'Stella Beach', x: 17.5, y: 2.15, z: 0, theme: 'bluffs' },
+  { id: 'spaceport_concourse', name: 'Vespera Spaceport Concourse', city: 'Vespera Beach', x: 65.5, y: 2.15, z: 0, theme: 'bluffs' },
+  { id: 'nomad_shuttle', name: 'Nomad Planetary Shuttle Cabin', city: 'Vespera Beach', x: 74.5, y: 5.15, z: 0, theme: 'shuttle', requiresShuttle: true }
+];
+
+export interface ShuttleUpgradeDef {
+  id: 'smelter_mk2' | 'cargo_racks' | 'holo_scanner' | 'hydro_planter' | 'ambient_lighting';
+  name: string;
+  cost: number;
+  perkText: string;
+  desc: string;
+}
+
+export const SHUTTLE_UPGRADES: ShuttleUpgradeDef[] = [
+  {
+    id: 'smelter_mk2',
+    name: 'Plasma Micro-Smelter Mk.II',
+    cost: 450,
+    perkText: 'Refining bonus +60% → +95%',
+    desc: 'Installs an amber-cyan induction furnace on the galley bench for high-purity ingots.'
+  },
+  {
+    id: 'cargo_racks',
+    name: 'Reinforced Cargo Racks',
+    cost: 380,
+    perkText: '+20 max ore cargo capacity',
+    desc: 'Bolts heavy strapped cargo pods along the lower deck bulkhead.'
+  },
+  {
+    id: 'holo_scanner',
+    name: 'Holo-Scanner Cartography Desk',
+    cost: 520,
+    perkText: '+35% expedition ore & credit yield',
+    desc: 'Mounts an orbital holo-globe projector onto the central cabin table.'
+  },
+  {
+    id: 'hydro_planter',
+    name: 'Hydroponic Planter & Star Charts',
+    cost: 240,
+    perkText: '+12% contract & expedition morale bonus',
+    desc: 'Adds a glowing indoor fern planter beside the lockers and framed star-chart posters.'
+  },
+  {
+    id: 'ambient_lighting',
+    name: 'Dual-Tone Cabin Lighting Rig',
+    cost: 190,
+    perkText: 'Unlocks Warm Amber / Cyber Cyan cabin mode',
+    desc: 'Installs overhead LED mood strips across the bunk alcove and galley ceiling.'
+  }
+];
+
+export interface ExpeditionDef {
+  id: string;
+  name: string;
+  biome: string;
+  fuelCost: number;
+  creditsReward: number;
+  ores: Partial<Record<OreDef['id'], number>>;
+  desc: string;
+}
+
+export const EXPEDITIONS: ExpeditionDef[] = [
+  {
+    id: 'exp_cinder',
+    name: 'Cinder Flats Crater',
+    biome: 'Volcanic Basalt Basin',
+    fuelCost: 60,
+    creditsReward: 210,
+    ores: { ferrite: 3, cobalt: 3 },
+    desc: 'Skim the basalt caldera to dredge rich Cobalt-9 and Ferrite seams.'
+  },
+  {
+    id: 'exp_glacial',
+    name: 'Glacial Shelf Relay',
+    biome: 'Frozen Research Outpost',
+    fuelCost: 110,
+    creditsReward: 360,
+    ores: { cobalt: 2, cryo: 3 },
+    desc: 'Land near the abandoned ice relay to harvest pure Cryo-Quartz clusters.'
+  },
+  {
+    id: 'exp_drift',
+    name: 'Orbital Freighter Drift',
+    biome: 'Zero-G Salvage Belt',
+    fuelCost: 180,
+    creditsReward: 540,
+    ores: { cryo: 2, aether: 2 },
+    desc: 'Dock with a derelict pre-collapse freighter for rare resonant Aether Shards.'
+  }
+];
+
+export const DINER_RUMORS: string[] = [
+  'Dockhands say flipping the crane lever above Tidewater Docks swings the boom clear of an old Gyro Coil relic.',
+  'Two wired security switches in the Lower Stacks bypass the Bluffs Checkpoint laser — or just buy a Bluffs Hover Car.',
+  'Word from the quarry crew: there is a Quantum Ore Lens wedged along the upper basalt ridge at Stella Quarry.',
+  'Couriers crossing the Coastal Viaduct spotted a glowing Driftwood Nav Buoy Core perched on the mid-bay overlook.',
+  'Flight Control at Vespera Beach Spaceport keeps an ancient Orbital Star-Chart Core on their upper catwalk deck.'
+];
+

@@ -13,12 +13,12 @@
 - [x] **1.4 Detailed Vehicle Models & Animations** (`src/engine/VehicleBuilder.ts`: sculpted Bike, Hover Bike, Hover Car, Nomad Shuttle & Vanguard Starship with banking & trails)
 - [x] **1.5 Articulated Player Character & Vehicle Mount Animations** (`src/engine/PlayerAnimator.ts`: multi-joint walk cycle, stair climbing/descent, interact reach, parked personal vehicles, leg-swing bike mounting & riding with spinning wheels, and gull-wing Hover Car entry/exit with visible seated driver)
 
-## Milestone 2 — Walkable Interiors & Shuttle Mobile Home (NEXT)
-- [ ] **2.1 Seamless Cutaway Building Interiors**
-- [ ] **2.2 Walkable Nomad Shuttle Interior**
-- [ ] **2.3 Shuttle Customization & Artifact Display**
+## Milestone 2 — Walkable Interiors & Shuttle Mobile Home ✅ COMPLETE
+- [x] **2.1 Seamless Cutaway Building Interiors** (`src/engine/InteriorScene.ts`: Tidewater Express Garage, Starter Sleep Pod #04, Stacks Noodle Diner, Bluffs Exchange, Vespera Spaceport Concourse)
+- [x] **2.2 Walkable Nomad Shuttle Interior** (3D cutaway matching `IMG_3245`: twin cockpit expeditions, blue water cooler galley & ore refinery, lockers, warm-lit bunks, landing legs, rear cyan thrusters)
+- [x] **2.3 Shuttle Customization & Artifact Display** (5 physical 3D cabin upgrades saved in `SaveDataV1` + live 3D Artifact Display Shelf)
 
-## Milestone 3 — Living City: NPCs, Traffic, Factions & Wiring Puzzles
+## Milestone 3 — Living City: NPCs, Traffic, Factions & Wiring Puzzles (NEXT)
 - [ ] **3.1 Ambient Street & Harbor Traffic**
 - [ ] **3.2 Named NPCs, Dialogue & District Factions**
 - [ ] **3.3 Deeper Wall-Console & Exposed Wiring Systems**

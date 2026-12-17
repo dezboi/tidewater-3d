@@ -3,6 +3,7 @@ import { CHUNK_SIZE } from './schema/BlockChunk';
 import { getChunkAt, isOnStairTile, loadWorldFromChunks, resolveWalkableZ } from './engine/WorldLoader';
 import { ThreeScene, type LightingMood } from './engine/ThreeScene';
 import type { InteriorHotspot } from './engine/InteriorScene';
+import { TurnBattleArena, type BattleEnemySpec, type BattleSceneTheme } from './engine/TurnBattleArena';
 import {
   SAVE_VERSION,
   deleteSlot,
@@ -16,6 +17,9 @@ import {
 } from './engine/SaveSystem';
 import {
   ARTIFACTS,
+  BLUEPRINTS,
+  BOOKS,
+  COMBAT_MOVES,
   DINER_RUMORS,
   EXPEDITIONS,
   FACTIONS,
@@ -29,11 +33,13 @@ import {
   WEAPONS,
   WIRING_PANELS,
   getFactionRank,
+  type EnemySpawnDef,
   type FactionId,
   type InteriorDoorDef,
   type InteriorId,
   type JobDef,
   type NpcDef,
+  type WeaponCategory,
   type WeaponId,
   type WiringPanelDef
 } from './game/GameData';
@@ -80,6 +86,10 @@ interface RuntimeState {
   stims: number;
   ownedWeapons: Set<WeaponId>;
   activeWeaponId: WeaponId;
+  learnedMoves: Set<string>;
+  ownedBooks: Set<string>;
+  readBooks: Set<string>;
+  blueprints: Set<string>;
   bountiesCleared: number;
 }
 
@@ -111,8 +121,12 @@ function createFreshState(): RuntimeState {
     shield: 60,
     vehHull: 100,
     stims: 2,
-    ownedWeapons: new Set<WeaponId>(['pulse_pistol']),
+    ownedWeapons: new Set<WeaponId>(['slug_pistol', 'pulse_pistol']),
     activeWeaponId: 'pulse_pistol',
+    learnedMoves: new Set<string>(['ma_street_jab', 'sw_vibro_slash']),
+    ownedBooks: new Set<string>(),
+    readBooks: new Set<string>(),
+    blueprints: new Set<string>(),
     bountiesCleared: 0
   };
 }
@@ -147,13 +161,10 @@ let fragileBumpCooldown = 0;
 let liftLevel = 0;
 let liftAnim: { fromZ: number; toZ: number; t: number; duration: number } | null = null;
 
-// Milestone 3.5 — Street & Vehicular Combat Runtime State
-let fireCooldown = 0;
-let empCooldown = 0;
-let dashCooldown = 0;
-let dashActiveTimer = 0;
-let dashDirX = 0;
-let dashDirY = 1;
+// Milestone 3.5 Overhaul — 1-on-1 Turn-Based Side-View Spectacle Combat & Low-Frequency Randomizer
+const battleArena = new TurnBattleArena();
+let encounterCooldown = 15; // Calm grace period on boot; reset to 45s after every battle!
+let encounterCheckTimer = 0; // Checks once every 2.5s only while moving in danger zones (8% / 14% wanted)
 let shieldRegenDelay = 0;
 let damageFlashTimer = 0;
 const damageFlashEl = document.getElementById('damage-flash')!;
@@ -162,76 +173,165 @@ function getActiveWeapon() {
   return WEAPONS.find(w => w.id === state.activeWeaponId) ?? WEAPONS[0];
 }
 
-function triggerPlayerFire(targetGridX?: number, targetGridY?: number): void {
-  if (activeInteriorId || modalBackdrop.classList.contains('open') || mountAnim || liftAnim) return;
-  if (fireCooldown > 0) return;
-
-  const sv = state.player.mounted ? getBestStreetVehicle() : null;
-  const weap = getActiveWeapon();
-
-  // Mounted vehicles automatically fire integrated blasters!
-  const opts = sv?.id === 'hover_car'
-    ? { damage: 30, boltSpeed: 28, range: 15, boltsPerShot: 2, color: '#f5ca64', cd: 0.24 }
-    : sv?.id === 'hover_bike'
-      ? { damage: 22, boltSpeed: 26, range: 13.5, boltsPerShot: 2, color: '#5ceef7', cd: 0.22 }
-      : sv?.id === 'bike'
-        ? { damage: 22, boltSpeed: 24, range: 12, boltsPerShot: 1, color: '#72ffda', cd: 0.24 }
-        : {
-            damage: weap.damage,
-            boltSpeed: weap.boltSpeed,
-            range: weap.range,
-            boltsPerShot: weap.boltsPerShot,
-            color: weap.color,
-            cd: weap.cooldown
-          };
-
-  let dx = Math.sin(state.player.yaw);
-  let dy = Math.cos(state.player.yaw);
-  if (typeof targetGridX === 'number' && typeof targetGridY === 'number') {
-    dx = targetGridX - state.player.x;
-    dy = targetGridY - state.player.y;
-  } else {
-    // Smart auto-target lock for mobile FIRE button & keyboard [J]
-    const locked = scene3d.combat.findBestTarget(state.player.x, state.player.y, opts.range + 1.5);
-    if (locked) {
-      dx = locked.x - state.player.x;
-      dy = locked.y - state.player.y;
-    }
+function resolveBattleThemeAndLocation(): { theme: BattleSceneTheme; locationName: string } {
+  if (activeInteriorId === 'combat_dojo') {
+    return { theme: 'dojo', locationName: 'Iron Tide Dojo · Sparring Mat' };
   }
-  if (Math.hypot(dx, dy) > 0.05) {
-    state.player.yaw = Math.atan2(dx, dy);
+  const cc = getChunkAt(world, state.player.x, state.player.y);
+  if (!cc) return { theme: 'docks', locationName: 'Stella Beach · Tidewater Docks' };
+  const c = cc.chunk;
+  if (c.theme === 'highway') return { theme: 'viaduct', locationName: `${c.city} · ${c.name}` };
+  if (c.theme === 'bluffs') return { theme: 'bluffs', locationName: `${c.city} · ${c.name}` };
+  if (c.city === 'Vespera Beach' || c.theme === 'spaceport' || c.theme === 'beach') {
+    return { theme: 'vespera', locationName: `${c.city} · ${c.name}` };
   }
-  interactPulse = 0.7;
-  fireCooldown = opts.cd;
-  scene3d.combat.firePlayerShot(state.player.x, state.player.y, state.player.z, dx, dy, opts);
+  if (c.name.toLowerCase().includes('stack') || c.name.toLowerCase().includes('crossroad') || c.name.toLowerCase().includes('quarry')) {
+    return { theme: 'stacks', locationName: `${c.city} · ${c.name}` };
+  }
+  return { theme: 'docks', locationName: `${c.city} · ${c.name}` };
 }
 
-function triggerEmpPulse(): void {
-  if (activeInteriorId || modalBackdrop.classList.contains('open') || mountAnim || liftAnim) return;
-  if (empCooldown > 0) {
-    toast(`EMP recharging (${empCooldown.toFixed(1)}s)…`);
+function startTurnBattle(enemyDef: EnemySpawnDef | BattleEnemySpec, isSparring = false): void {
+  if (battleArena.isOpen) return;
+  closeModal();
+  keys.clear();
+  resetJoystick();
+
+  const { theme, locationName } = resolveBattleThemeAndLocation();
+  const backdropCanvas = scene3d.captureFrameCanvas();
+  const sv = !activeInteriorId && state.player.mounted ? getBestStreetVehicle() : null;
+
+  const spec: BattleEnemySpec = {
+    id: enemyDef.id,
+    name: enemyDef.name,
+    kind: enemyDef.kind,
+    maxHp: enemyDef.maxHp,
+    maxShield: enemyDef.maxShield,
+    damage: enemyDef.damage,
+    rewardCr: enemyDef.rewardCr,
+    isSparring
+  };
+
+  battleArena.start({
+    enemy: spec,
+    locationName,
+    theme,
+    backdropCanvas,
+    playerHp: state.hp,
+    playerShield: state.shield,
+    playerVehicleId: sv ? sv.id : null,
+    playerVehHull: state.vehHull,
+    stims: state.stims,
+    ownedWeapons: state.ownedWeapons,
+    activeWeaponId: state.activeWeaponId,
+    learnedMoves: state.learnedMoves,
+    onFinish: (res) => {
+      state.activeWeaponId = res.activeWeaponId;
+      state.stims = res.stims;
+      if (isSparring) {
+        state.hp = 100;
+        state.shield = 60;
+        toast(
+          res.outcome === 'victory'
+            ? '🥋 Dojo Sparring Victory! Sensei Kenji bows in respect (+25 CR training stipend, HP restored).'
+            : '🥋 Dojo Sparring complete! HP & Shields restored — test new styles anytime.'
+        );
+        if (res.outcome === 'victory') state.credits += 25;
+        autoSave();
+        updateHUD();
+        return;
+      }
+
+      state.hp = Math.max(1, res.playerHp);
+      state.shield = Math.max(0, res.playerShield);
+      state.vehHull = Math.max(0, res.playerVehHull);
+      if (state.player.mounted && state.vehHull <= 0) {
+        state.player.mounted = false;
+        parkVehicleBesidePlayer();
+      }
+
+      if (res.outcome === 'victory') {
+        encounterCooldown = 45; // 45s guaranteed calm exploration after battle!
+        state.credits += spec.rewardCr;
+        state.bountiesCleared += 1;
+        const defeatedDef = scene3d.combat.markEnemyDefeated(spec.id);
+        const activeJobNow = JOB_TEMPLATES.find(j => j.id === state.activeJobId);
+        if (activeJobNow?.kind === 'bounty') {
+          jobKills += 1;
+          const req = activeJobNow.bountyTargetCount ?? 2;
+          toast(`🏆 Victory vs ${spec.name}! +${spec.rewardCr} CR · Bounty ${Math.min(jobKills, req)}/${req} · 45s calm patrol cooldown.`);
+        } else {
+          toast(`🏆 Victory vs ${spec.name}! +${spec.rewardCr} CR bounty · 45s peaceful travel window.`);
+        }
+        if (defeatedDef?.factionOnKill && defeatedDef.repOnKill) {
+          adjustFactionRep(defeatedDef.factionOnKill, defeatedDef.repOnKill, true);
+        }
+        // Chance to recover an unowned Blueprint from high-tier foes
+        if (spec.kind === 'pursuit_interceptor' || spec.kind === 'directorate_drone') {
+          const unownedBp = BLUEPRINTS.find(b => !state.blueprints.has(b.id));
+          if (unownedBp && Math.random() < 0.45) {
+            state.blueprints.add(unownedBp.id);
+            toast(`📜 Salvaged ${unownedBp.name}! Craft it at Tidewater Weapon Workshop.`);
+          }
+        }
+      } else if (res.outcome === 'defeat') {
+        encounterCooldown = 45;
+        const fee = Math.min(state.credits, 40);
+        state.credits -= fee;
+        state.hp = 100;
+        state.shield = 60;
+        state.vehHull = Math.max(state.vehHull, 60);
+        teleportTo(3.4, 10.4, 'Tidewater Docks Med-Bay');
+        toast(`🚑 Emergency Med-Evac back to Tidewater Docks (${fee > 0 ? `-${fee} CR fee` : 'Union covered'}).`);
+      } else {
+        encounterCooldown = 30;
+        toast('💨 Disengaged cleanly! 30s grace window before next encounter check.');
+      }
+      autoSave();
+      updateHUD();
+    }
+  });
+}
+
+function triggerDuelNearest(): void {
+  if (battleArena.isOpen || modalBackdrop.classList.contains('open') || mountAnim || liftAnim) return;
+  if (activeInteriorId === 'combat_dojo') {
+    startTurnBattle(
+      {
+        id: 'dojo_sparring_bot',
+        name: 'Iron Tide Sparring Ronin',
+        kind: 'syndicate_enforcer',
+        maxHp: 110,
+        maxShield: 35,
+        damage: 11,
+        rewardCr: 25,
+        isSparring: true
+      },
+      true
+    );
     return;
   }
-  empCooldown = 5.5;
-  const hitCount = scene3d.combat.triggerEmpPulse(state.player.x, state.player.y, state.player.z);
-  toast(hitCount > 0 ? `⚡ EMP Pulse! Stripped shields & stunned ${hitCount} hostile(s) for 3.6s!` : '⚡ EMP Pulse discharged (no hostiles in 5.4m radius).');
-  updateHUD();
-}
-
-function triggerDodgeDash(): void {
-  if (activeInteriorId || modalBackdrop.classList.contains('open') || mountAnim || liftAnim) return;
-  if (dashCooldown > 0) return;
-  dashCooldown = 1.8;
-  dashActiveTimer = 0.24;
-  dashDirX = Math.sin(state.player.yaw);
-  dashDirY = Math.cos(state.player.yaw);
-  scene3d.combat.spawnDashTrail(state.player.x, state.player.y, state.player.z);
-  updateHUD();
+  if (activeInteriorId) {
+    toast('Step outside or visit the Iron Tide Dojo to duel!');
+    return;
+  }
+  const nearEnemy = scene3d.combat.findNearestDuelEnemy(state.player.x, state.player.y, 10.0);
+  if (nearEnemy) {
+    startTurnBattle(nearEnemy.def, false);
+    return;
+  }
+  // If no roaming hostile right next to you, offer a district challenger if in Quarry/Viaduct/Alley, else hint!
+  const cand = scene3d.combat.getAmbushCandidate(state.player.x, state.player.y, false);
+  if (cand) {
+    startTurnBattle(cand, false);
+  } else {
+    toast('No hostiles in range here — walk near a patrol (Quarry, South Alley, Viaduct) or visit the Iron Tide Dojo to spar!');
+  }
 }
 
 function useMedStim(): void {
   if (state.hp >= 100) { toast('HP is already full (100/100).'); return; }
-  if (state.stims <= 0) { toast('Out of Med-Stims! Buy more at Stacks Diner, Terminals, or Nomad Shuttle.'); return; }
+  if (state.stims <= 0) { toast('Out of Med-Stims! Buy more at Terminals, Workshop, or Nomad Shuttle.'); return; }
   state.stims -= 1;
   state.hp = Math.min(100, state.hp + 55);
   state.shield = Math.min(60, state.shield + 20);
@@ -242,39 +342,13 @@ function useMedStim(): void {
 function handlePlayerHit(rawDamage: number): void {
   shieldRegenDelay = 4.5;
   damageFlashTimer = 0.35;
-  if (state.player.mounted) {
-    const sv = getBestStreetVehicle();
-    const armorMult = sv?.id === 'hover_car' ? 0.62 : sv?.id === 'hover_bike' ? 0.8 : 1.0;
-    const dmg = Math.max(2, Math.round(rawDamage * armorMult));
-    state.vehHull = Math.max(0, state.vehHull - dmg);
-    if (state.vehHull <= 0) {
-      state.player.mounted = false;
-      parkVehicleBesidePlayer();
-      toast('💥 Vehicle hull disabled! Ejected on foot — repair chassis at Tidewater Garage or Fixer Vault.');
-    }
-    updateHUD();
-    return;
-  }
-
   let rem = rawDamage;
   if (state.shield > 0) {
     const abs = Math.min(state.shield, rem);
     state.shield -= abs;
     rem -= abs;
   }
-  if (rem > 0) {
-    state.hp = Math.max(0, state.hp - rem);
-  }
-  if (state.hp <= 0) {
-    const fee = Math.min(state.credits, 40);
-    state.credits -= fee;
-    state.hp = 100;
-    state.shield = 60;
-    state.vehHull = Math.max(state.vehHull, 50);
-    teleportTo(3.4, 10.4, 'Tidewater Docks Med-Bay');
-    toast(`🚑 Emergency Med-Evac back to Tidewater Docks (${fee > 0 ? `-${fee} CR fee` : 'Union covered'}).`);
-    autoSave();
-  }
+  if (rem > 0) state.hp = Math.max(1, state.hp - rem);
   updateHUD();
 }
 
@@ -538,6 +612,10 @@ function snapshotState(label: string): SaveDataV1 {
     stims: state.stims,
     ownedWeapons: Array.from(state.ownedWeapons),
     activeWeaponId: state.activeWeaponId,
+    learnedMoves: Array.from(state.learnedMoves),
+    ownedBooks: Array.from(state.ownedBooks),
+    readBooks: Array.from(state.readBooks),
+    blueprints: Array.from(state.blueprints),
     bountiesCleared: state.bountiesCleared
   };
 }
@@ -603,8 +681,16 @@ function hydrateState(save: SaveDataV1): void {
   state.shield = 60;
   state.vehHull = typeof save.vehHull === 'number' ? Math.max(0, Math.min(100, save.vehHull)) : 100;
   state.stims = typeof save.stims === 'number' ? save.stims : 2;
-  state.ownedWeapons = new Set<WeaponId>((save.ownedWeapons?.length ? save.ownedWeapons : ['pulse_pistol']) as WeaponId[]);
+  state.ownedWeapons = new Set<WeaponId>((save.ownedWeapons?.length ? save.ownedWeapons : ['slug_pistol', 'pulse_pistol']) as WeaponId[]);
+  state.ownedWeapons.add('slug_pistol');
+  state.ownedWeapons.add('pulse_pistol');
   state.activeWeaponId = (save.activeWeaponId && state.ownedWeapons.has(save.activeWeaponId as WeaponId) ? save.activeWeaponId : 'pulse_pistol') as WeaponId;
+  state.learnedMoves = new Set<string>(save.learnedMoves?.length ? save.learnedMoves : ['ma_street_jab', 'sw_vibro_slash']);
+  state.learnedMoves.add('ma_street_jab');
+  state.learnedMoves.add('sw_vibro_slash');
+  state.ownedBooks = new Set<string>(save.ownedBooks || []);
+  state.readBooks = new Set<string>(save.readBooks || []);
+  state.blueprints = new Set<string>(save.blueprints || []);
   state.bountiesCleared = save.bountiesCleared ?? 0;
   jobTimer = 0;
   jobIntegrity = 100;
@@ -649,7 +735,9 @@ type NearbyItem =
   | { kind: 'terminal'; id: string; label: string; obj: (typeof world.terminals)[number] }
   | { kind: 'switch'; id: string; label: string; obj: (typeof world.switches)[number] }
   | { kind: 'ore'; id: string; label: string; obj: (typeof world.oreNodes)[number] }
-  | { kind: 'artifact'; id: string; label: string; obj: (typeof ARTIFACTS)[number] };
+  | { kind: 'artifact'; id: string; label: string; obj: (typeof ARTIFACTS)[number] }
+  | { kind: 'blueprint'; id: string; label: string; obj: (typeof BLUEPRINTS)[number] }
+  | { kind: 'enemy'; id: string; label: string; obj: EnemySpawnDef };
 
 let nearest: NearbyItem | null = null;
 
@@ -720,12 +808,34 @@ function findNearest(): NearbyItem | null {
     if (a.requiresCircuit && !state.circuits[a.requiresCircuit]) continue;
     check(a.x + 0.5, a.y + 0.5, a.z, { kind: 'artifact', id: a.id, label: `[E] Collect ${a.name}`, obj: a });
   }
+  for (const bp of BLUEPRINTS) {
+    if (bp.x === undefined || bp.y === undefined) continue;
+    if (state.blueprints.has(bp.id)) continue;
+    check(bp.x + 0.5, bp.y + 0.5, bp.z ?? 0, { kind: 'blueprint', id: bp.id, label: `[E] Collect ${bp.name}`, obj: bp }, 2.0);
+  }
+  const duelEnemy = scene3d.combat.findNearestDuelEnemy(state.player.x, state.player.y, 2.8);
+  if (duelEnemy && state.player.z < 0.7) {
+    check(duelEnemy.x, duelEnemy.y, 0, { kind: 'enemy', id: `duel_${duelEnemy.id}`, label: `[E] ⚔ Duel ${duelEnemy.def.name} (1v1 Turn-Based)`, obj: duelEnemy.def }, 2.8);
+  }
   return best;
 }
 
 function triggerInteract(): void {
-  if (!nearest || mountAnim || liftAnim) return;
+  if (!nearest || mountAnim || liftAnim || battleArena.isOpen) return;
   interactPulse = 1.0;
+
+  if (nearest.kind === 'enemy') {
+    startTurnBattle(nearest.obj, false);
+    return;
+  }
+
+  if (nearest.kind === 'blueprint') {
+    const bp = nearest.obj;
+    state.blueprints.add(bp.id);
+    toast(`📜 Recovered ${bp.name}! Visit Tidewater Forge & Weapon Workshop to craft it.`);
+    autoSave(); updateHUD();
+    return;
+  }
 
   if (nearest.kind === 'salvage') {
     salvageCollected = true;
@@ -799,6 +909,11 @@ function triggerInteract(): void {
     if (act === 'shuttle_refinery') { openShuttleRefineryModal(); return; }
     if (act === 'shuttle_artifacts') { openShuttleArtifactsModal(); return; }
     if (act === 'black_market_fence') { openBlackMarketModal(); return; }
+    if (act === 'weapon_workshop') { openWorkshopModal(); return; }
+    if (act === 'dojo_train') { openDojoModal(); return; }
+    if (act === 'dojo_spar') { triggerDuelNearest(); return; }
+    if (act === 'bookstore_stella') { openBookstoreModal('stella_bookstore'); return; }
+    if (act === 'bookstore_vespera') { openBookstoreModal('vespera_bookstore'); return; }
     return;
   }
 
@@ -961,15 +1076,17 @@ function openTerminalModal(term: (typeof world.terminals)[number]): void {
       <div><strong>Med-Stim Pack (Owned: ${state.stims})</strong><div class="sub">Restores +55 HP &amp; +20 Shield on demand via [H] or HUD button.</div></div>
       <button class="btn ${state.credits >= 35 ? 'cyan' : 'dim'}" id="btn-buy-stim" ${state.credits < 35 ? 'disabled' : ''}>Buy (35 CR)</button>
     </div>
-    ${WEAPONS.map(w => {
+    ${WEAPONS.filter(w => !w.blueprintId || state.ownedWeapons.has(w.id)).map(w => {
       const owned = state.ownedWeapons.has(w.id);
       const eq = state.activeWeaponId === w.id;
       const afford = state.credits >= w.cost;
+      const catTag = `<span class="pill-tag">${w.category.toUpperCase()}</span>`;
       return `<div class="row">
-        <div><strong>${w.name}</strong> ${eq ? '<span class="pill-tag">EQUIPPED</span>' : ''}<div class="sub">${w.desc} (${w.damage * w.boltsPerShot} dmg)</div></div>
+        <div><strong>${w.name}</strong> ${catTag} ${eq ? '<span class="pill-tag">EQUIPPED</span>' : ''}<div class="sub">${w.desc} (${w.damage * w.hits} dmg · ${w.focusCost}F · ${w.specialLabel})</div></div>
         <button class="btn ${eq ? 'dim' : owned ? 'cyan' : afford ? 'amber' : 'dim'}" data-weapon-id="${w.id}" ${eq || (!owned && !afford) ? 'disabled' : ''}>${eq ? 'Active' : owned ? 'Equip' : `${w.cost} CR`}</button>
       </div>`;
     }).join('')}
+    <div class="sub" style="margin-top:4px;opacity:0.85;">💡 Tip: Visit <strong>Tidewater Forge &amp; Weapon Workshop</strong> in Stella Beach to craft advanced Projectile, Energy &amp; Particle weapons cheaper using mined minerals &amp; found Blueprints!</div>
   `;
 
   const vehHtml = VEHICLES.map(v => {
@@ -1603,6 +1720,336 @@ function openShuttleArtifactsModal(): void {
   modalBackdrop.classList.add('open');
 }
 
+function hasCraftOres(recipe: Partial<Record<string, number>>): boolean {
+  for (const [oreId, need] of Object.entries(recipe)) {
+    if (!need) continue;
+    const total = (state.ores[oreId] ?? 0) + (state.refinedOres[oreId] ?? 0);
+    if (total < need) return false;
+  }
+  return true;
+}
+
+function consumeCraftOres(recipe: Partial<Record<string, number>>): void {
+  for (const [oreId, need] of Object.entries(recipe)) {
+    if (!need) continue;
+    let rem = need;
+    const rawHave = state.ores[oreId] ?? 0;
+    const takeRaw = Math.min(rawHave, rem);
+    state.ores[oreId] = rawHave - takeRaw;
+    rem -= takeRaw;
+    if (rem > 0) {
+      const refHave = state.refinedOres[oreId] ?? 0;
+      state.refinedOres[oreId] = Math.max(0, refHave - rem);
+    }
+  }
+}
+
+function formatOreRecipe(recipe: Partial<Record<string, number>>): string {
+  const parts = Object.entries(recipe)
+    .filter(([, n]) => !!n)
+    .map(([id, n]) => {
+      const ore = ORES.find(o => o.id === id);
+      const have = (state.ores[id] ?? 0) + (state.refinedOres[id] ?? 0);
+      return `${ore?.name.split(' ')[0] ?? id} ${have}/${n}`;
+    });
+  return parts.length ? parts.join(' · ') : 'No ores needed';
+}
+
+function openWorkshopModal(): void {
+  modalCard.className = 'modal-card modal-slums';
+  const oreStock = ORES.map(o => `${o.name.split(' ')[0]}: <strong>${(state.ores[o.id] ?? 0) + (state.refinedOres[o.id] ?? 0)}</strong>`).join(' &nbsp;|&nbsp; ');
+
+  const renderCategory = (cat: WeaponCategory, title: string, accent: string) => {
+    const items = WEAPONS.filter(w => w.category === cat);
+    const rows = items.map(w => {
+      const owned = state.ownedWeapons.has(w.id);
+      const eq = state.activeWeaponId === w.id;
+      const needsBp = !!w.blueprintId && !state.blueprints.has(w.blueprintId);
+      const bpDef = w.blueprintId ? BLUEPRINTS.find(b => b.id === w.blueprintId) : null;
+      const canCraft = !owned && !needsBp && state.credits >= w.craftCr && hasCraftOres(w.craftOres);
+      const recipeText = owned
+        ? `Owned · ${w.damage * w.hits} dmg · ${w.focusCost}F · ${w.specialLabel}`
+        : needsBp
+          ? `🔒 Requires ${bpDef?.name ?? w.blueprintId} (${bpDef?.desc ?? 'Explore or visit Bookstores'})`
+          : `Craft: ${w.craftCr} CR + ${formatOreRecipe(w.craftOres)} · ${w.damage * w.hits} dmg · ${w.specialLabel}`;
+      return `<div class="row">
+        <div>
+          <strong style="color:${w.color}">${w.name}</strong> ${eq ? '<span class="pill-tag">ACTIVE</span>' : owned ? '<span class="pill-tag">IN ARSENAL</span>' : needsBp ? '<span class="pill-warn">BLUEPRINT LOCKED</span>' : '<span class="pill-violet">READY TO FORGE</span>'}
+          <div class="sub">${w.desc}<br/>${recipeText}</div>
+        </div>
+        <button class="btn ${eq ? 'dim' : owned ? 'cyan' : canCraft ? 'amber' : 'dim'}" data-craft-weap="${w.id}" ${eq || (!owned && !canCraft) ? 'disabled' : ''}>
+          ${eq ? 'Equipped' : owned ? 'Equip' : needsBp ? 'Locked' : `Forge (${w.craftCr} CR)`}
+        </button>
+      </div>`;
+    }).join('');
+    return `<div class="sec-title" style="margin-top:12px;color:${accent};">${title}</div>${rows}`;
+  };
+
+  modalCard.innerHTML = `
+    <div class="modal-hdr">
+      <div><div class="kicker">TIDEWATER FORGE &amp; WEAPON WORKSHOP · STELLA BEACH</div><div class="m-title">Develop Weapons from Mined Minerals &amp; Blueprints</div></div>
+      <button class="close-btn" id="m-close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="npc-rumor">⛏ <strong>Mineral Stockpile:</strong> ${oreStock}<br/>📜 <strong>Blueprints Unlocked:</strong> ${state.blueprints.size}/${BLUEPRINTS.length} · <strong>Credits:</strong> ${state.credits.toLocaleString()} CR<br/>Crafted weapons appear immediately inside your Turn-Based Battle dropdown categories!</div>
+      <div class="row">
+        <div><strong>Vehicle Chassis Repair (${Math.round(state.vehHull)}/100) &amp; Med-Stims (${state.stims})</strong><div class="sub">Patch hull plating or restock stimpacks before heading out on the Viaduct.</div></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn ${state.vehHull < 100 && state.credits >= 45 ? 'amber' : 'dim'}" id="ws-repair" ${state.vehHull >= 100 || state.credits < 45 ? 'disabled' : ''}>Repair (45 CR)</button>
+          <button class="btn ${state.credits >= 35 ? 'cyan' : 'dim'}" id="ws-stim" ${state.credits < 35 ? 'disabled' : ''}>+Stim (35 CR)</button>
+        </div>
+      </div>
+      ${renderCategory('projectile', 'PROJECTILE WEAPONS (BALLISTIC / GAUSS / RAIL)', '#ffbb66')}
+      ${renderCategory('energy', 'ENERGY WEAPONS (ION / ARC / LASER / PLASMA)', '#5ceef7')}
+      ${renderCategory('particle', 'PARTICLE WEAPONS (ION SCATTER / CRYO / GRAVITON / AETHER)', '#d699ff')}
+    </div>
+  `;
+
+  modalCard.querySelector('#m-close')!.addEventListener('click', closeModal);
+  modalCard.querySelector('#ws-repair')?.addEventListener('click', () => {
+    if (state.vehHull >= 100 || state.credits < 45) return;
+    state.credits -= 45;
+    state.vehHull = 100;
+    toast('🔧 Vehicle hull fully restored to 100%!');
+    autoSave(); updateHUD(); openWorkshopModal();
+  });
+  modalCard.querySelector('#ws-stim')?.addEventListener('click', () => {
+    if (state.credits < 35) return;
+    state.credits -= 35;
+    state.stims += 1;
+    toast(`✚ Bought Med-Stim (${state.stims} carried).`);
+    autoSave(); updateHUD(); openWorkshopModal();
+  });
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-craft-weap]').forEach(b => {
+    b.onclick = () => {
+      const wid = b.dataset.craftWeap as WeaponId;
+      const w = WEAPONS.find(x => x.id === wid)!;
+      if (state.ownedWeapons.has(wid)) {
+        state.activeWeaponId = wid;
+        toast(`🔫 Equipped ${w.name} (${w.category.toUpperCase()})!`);
+        autoSave(); updateHUD(); openWorkshopModal();
+        return;
+      }
+      if (w.blueprintId && !state.blueprints.has(w.blueprintId)) return;
+      if (state.credits < w.craftCr || !hasCraftOres(w.craftOres)) return;
+      state.credits -= w.craftCr;
+      consumeCraftOres(w.craftOres);
+      state.ownedWeapons.add(wid);
+      state.activeWeaponId = wid;
+      toast(`🔥 Forged & equipped ${w.name}! Now available in your ${w.category.toUpperCase()} battle dropdown!`);
+      autoSave(); updateHUD(); openWorkshopModal();
+    };
+  });
+  modalBackdrop.classList.add('open');
+}
+
+function openDojoModal(): void {
+  modalCard.className = 'modal-card modal-slums';
+  const dojoMoves = COMBAT_MOVES.filter(m => m.source === 'dojo');
+  const maMoves = dojoMoves.filter(m => m.category === 'martial_arts');
+  const swMoves = dojoMoves.filter(m => m.category === 'sword_style');
+
+  const renderMoveRows = (list: typeof COMBAT_MOVES) => list.map(m => {
+    const learned = state.learnedMoves.has(m.id);
+    const cost = m.dojoCost ?? 150;
+    const afford = state.credits >= cost;
+    return `<div class="row">
+      <div>
+        <strong style="color:${m.color}">${m.name}</strong> <span class="pill-tag">${m.styleName}</span> ${learned ? '<span class="pill-tag">MASTERED</span>' : ''}
+        <div class="sub">${m.desc}<br/>${m.damage * m.hits} dmg (${m.hits} hit${m.hits > 1 ? 's' : ''}) · ${m.focusCost} Focus · ${m.specialLabel}</div>
+      </div>
+      <button class="btn ${learned ? 'dim' : afford ? 'amber' : 'dim'}" data-learn-move="${m.id}" ${learned || !afford ? 'disabled' : ''}>
+        ${learned ? 'Learned' : `Train (${cost} CR)`}
+      </button>
+    </div>`;
+  }).join('');
+
+  modalCard.innerHTML = `
+    <div class="modal-hdr">
+      <div><div class="kicker">IRON TIDE MARTIAL &amp; SWORD DOJO · SENSEI KENJI</div><div class="m-title">Master New Fighting Styles &amp; Live Sparring</div></div>
+      <button class="close-btn" id="m-close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="npc-quote">“Steel bends, batteries drain, but disciplined form stays sharp forever. Train your body here—and seek rare scrolls at the bookstores in Stella Beach and Vespera Beach.” — Sensei Kenji</div>
+      <div class="row">
+        <div><strong>⚔ Safe Turn-Based Sparring Match</strong><div class="sub">Test every Martial Art, Sword Style, and crafted Weapon right here on the Dojo mat! Full HP/Shield restored afterward (+25 CR on win).</div></div>
+        <button class="btn cyan" id="dojo-start-spar">Start Sparring</button>
+      </div>
+      <div class="sec-title" style="margin-top:12px;color:#ffbb66;">MARTIAL ARTS TRAINING</div>
+      ${renderMoveRows(maMoves)}
+      <div class="sec-title" style="margin-top:12px;color:#5ceef7;">SWORD FIGHTING STYLES TRAINING</div>
+      ${renderMoveRows(swMoves)}
+    </div>
+  `;
+
+  modalCard.querySelector('#m-close')!.addEventListener('click', closeModal);
+  modalCard.querySelector('#dojo-start-spar')!.addEventListener('click', () => {
+    closeModal();
+    triggerDuelNearest();
+  });
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-learn-move]').forEach(b => {
+    b.onclick = () => {
+      const mid = b.dataset.learnMove!;
+      const m = COMBAT_MOVES.find(x => x.id === mid)!;
+      const cost = m.dojoCost ?? 150;
+      if (state.learnedMoves.has(mid) || state.credits < cost) return;
+      state.credits -= cost;
+      state.learnedMoves.add(mid);
+      toast(`🥋 Mastered "${m.name}" [${m.styleName}]! Available immediately in your battle dropdown!`);
+      autoSave(); updateHUD(); openDojoModal();
+    };
+  });
+  modalBackdrop.classList.add('open');
+}
+
+function readBookAndUnlock(bookId: string): void {
+  const book = BOOKS.find(b => b.id === bookId);
+  if (!book) return;
+  state.readBooks.add(book.id);
+  if (book.teachesMoveId) {
+    const mv = COMBAT_MOVES.find(m => m.id === book.teachesMoveId);
+    state.learnedMoves.add(book.teachesMoveId);
+    toast(`📖 Read "${book.title}" — Learned Move: ${mv?.name ?? book.teachesMoveId} [${mv?.styleName ?? ''}]!`);
+  } else if (book.teachesBlueprintId) {
+    const bp = BLUEPRINTS.find(x => x.id === book.teachesBlueprintId);
+    state.blueprints.add(book.teachesBlueprintId);
+    toast(`📖 Studied "${book.title}" — Unlocked ${bp?.name ?? book.teachesBlueprintId} for the Weapon Workshop!`);
+  }
+  autoSave();
+  updateHUD();
+}
+
+function openBookstoreModal(storeId: 'stella_bookstore' | 'vespera_bookstore'): void {
+  const isVespera = storeId === 'vespera_bookstore';
+  modalCard.className = isVespera ? 'modal-card modal-bluffs' : 'modal-card modal-slums';
+  const catalog = BOOKS.filter(b => b.store === storeId);
+
+  const rowsHtml = catalog.map(b => {
+    const owned = state.ownedBooks.has(b.id);
+    const read = state.readBooks.has(b.id);
+    const afford = state.credits >= b.cost;
+    const rewardLabel = b.teachesMoveId
+      ? (() => {
+          const mv = COMBAT_MOVES.find(m => m.id === b.teachesMoveId);
+          return `Teaches Move: <strong>${mv?.name}</strong> (${mv?.styleName} · ${mv ? mv.damage * mv.hits : 0} dmg)`;
+        })()
+      : (() => {
+          const bp = BLUEPRINTS.find(x => x.id === b.teachesBlueprintId);
+          return `Unlocks Schematic: <strong>${bp?.name}</strong>`;
+        })();
+    return `<div class="row" style="flex-direction:column;align-items:stretch;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+          <strong>${b.title}</strong> <span class="pill-tag">${b.categoryLabel}</span> ${read ? '<span class="pill-tag">STUDIED</span>' : owned ? '<span class="pill-violet">OWNED · UNREAD</span>' : ''}
+          <div class="sub">By ${b.author} · ${rewardLabel}</div>
+        </div>
+        ${
+          !owned
+            ? `<button class="btn ${afford ? 'amber' : 'dim'}" data-buy-book="${b.id}" ${afford ? '' : 'disabled'}>Buy (${b.cost} CR)</button>`
+            : !read
+              ? `<button class="btn cyan" data-read-book="${b.id}">📖 Read &amp; Learn</button>`
+              : `<button class="btn dim" disabled>✓ Learned</button>`
+        }
+      </div>
+      ${owned ? `<div class="book-excerpt">${b.excerpt}</div>` : ''}
+    </div>`;
+  }).join('');
+
+  modalCard.innerHTML = `
+    <div class="modal-hdr">
+      <div>
+        <div class="kicker">${isVespera ? 'VESPERA BEACH · ARCHIVAL BOOKSTORE' : 'STELLA BEACH · STREET BOOKSTORE'}</div>
+        <div class="m-title">${isVespera ? 'Vespera Grand Athenaeum' : 'Tidewater Ink & Manuals'}</div>
+      </div>
+      <button class="close-btn" id="m-close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="npc-rumor">📚 Buy combat manuals, sword treatises, and weapon blueprints—then click <strong>Read &amp; Learn</strong> (or open <strong>Manuals &amp; Gear [B]</strong> anytime) to permanently add them to your battle dropdowns &amp; Weapon Workshop!</div>
+      <div class="sec-title">${isVespera ? 'RARE MARTIAL, SWORD & PARTICLE VOLUMES' : 'MARTIAL ARTS, SWORDPLAY & BALLISTIC MANUALS'} (${state.credits.toLocaleString()} CR)</div>
+      ${rowsHtml}
+    </div>
+  `;
+
+  modalCard.querySelector('#m-close')!.addEventListener('click', closeModal);
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-buy-book]').forEach(btn => {
+    btn.onclick = () => {
+      const b = BOOKS.find(x => x.id === btn.dataset.buyBook)!;
+      if (state.ownedBooks.has(b.id) || state.credits < b.cost) return;
+      state.credits -= b.cost;
+      state.ownedBooks.add(b.id);
+      toast(`📚 Purchased "${b.title}"! Click "Read & Learn" to master its techniques.`);
+      autoSave(); updateHUD(); openBookstoreModal(storeId);
+    };
+  });
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-read-book]').forEach(btn => {
+    btn.onclick = () => {
+      readBookAndUnlock(btn.dataset.readBook!);
+      openBookstoreModal(storeId);
+    };
+  });
+  modalBackdrop.classList.add('open');
+}
+
+function openManualsLibraryModal(): void {
+  modalCard.className = 'modal-card modal-slums';
+  const myBooks = BOOKS.filter(b => state.ownedBooks.has(b.id));
+  const booksHtml = myBooks.length
+    ? myBooks.map(b => {
+        const read = state.readBooks.has(b.id);
+        return `<div class="row" style="flex-direction:column;align-items:stretch;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div><strong>${b.title}</strong> <span class="pill-tag">${b.categoryLabel}</span><div class="sub">By ${b.author}</div></div>
+            ${read ? '<span class="pill-tag">✓ STUDIED</span>' : `<button class="btn cyan" data-lib-read="${b.id}">📖 Read &amp; Learn</button>`}
+          </div>
+          <div class="book-excerpt">${b.excerpt}</div>
+        </div>`;
+      }).join('')
+    : `<div class="sub" style="margin-bottom:10px;">No manuals owned yet. Visit <strong>Tidewater Ink &amp; Manuals</strong> (Stella Beach) or <strong>Vespera Grand Athenaeum</strong> (Vespera Beach)!</div>`;
+
+  const movesHtml = COMBAT_MOVES.filter(m => state.learnedMoves.has(m.id)).map(m => `
+    <div class="row">
+      <div><strong style="color:${m.color}">${m.name}</strong> <span class="pill-tag">${m.category === 'martial_arts' ? 'MARTIAL ARTS' : 'SWORD STYLE'}</span> <span class="pill-violet">${m.styleName}</span><div class="sub">${m.damage * m.hits} dmg · ${m.focusCost}F · ${m.specialLabel}</div></div>
+    </div>
+  `).join('');
+
+  const weaponsHtml = WEAPONS.filter(w => state.ownedWeapons.has(w.id)).map(w => {
+    const eq = state.activeWeaponId === w.id;
+    return `<div class="row">
+      <div><strong style="color:${w.color}">${w.name}</strong> <span class="pill-tag">${w.category.toUpperCase()}</span><div class="sub">${w.damage * w.hits} dmg · ${w.focusCost}F · ${w.specialLabel}</div></div>
+      <button class="btn ${eq ? 'dim' : 'cyan'}" data-lib-equip="${w.id}" ${eq ? 'disabled' : ''}>${eq ? 'Active' : 'Equip'}</button>
+    </div>`;
+  }).join('');
+
+  modalCard.innerHTML = `
+    <div class="modal-hdr">
+      <div><div class="kicker">COURIER CODEX &amp; LOADOUT · [B]</div><div class="m-title">Manuals Library, Learned Moves &amp; Weapon Arsenal</div></div>
+      <button class="close-btn" id="m-close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="npc-rumor">⚔ <strong>Encounter Randomizer Status:</strong> Low-frequency mode active (8% chance per 2.5s only while moving in danger zones + 45s guaranteed calm cooldown after every fight). ${encounterCooldown > 0 ? `Current calm timer: <strong>${Math.ceil(encounterCooldown)}s</strong>.` : 'Walk up to patrols & press [E] or tap DUEL anytime.'}</div>
+      <div class="sec-title">OWNED BOOKS &amp; MANUALS (${myBooks.length}/${BOOKS.length})</div>
+      ${booksHtml}
+      <div class="sec-title" style="margin-top:12px;">LEARNED MARTIAL ARTS &amp; SWORD STYLES (${state.learnedMoves.size}/${COMBAT_MOVES.length})</div>
+      ${movesHtml}
+      <div class="sec-title" style="margin-top:12px;">OWNED WEAPONS BY CATEGORY (${state.ownedWeapons.size}/${WEAPONS.length}) · BLUEPRINTS (${state.blueprints.size}/${BLUEPRINTS.length})</div>
+      ${weaponsHtml}
+    </div>
+  `;
+
+  modalCard.querySelector('#m-close')!.addEventListener('click', closeModal);
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-lib-read]').forEach(btn => {
+    btn.onclick = () => { readBookAndUnlock(btn.dataset.libRead!); openManualsLibraryModal(); };
+  });
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-lib-equip]').forEach(btn => {
+    btn.onclick = () => {
+      state.activeWeaponId = btn.dataset.libEquip as WeaponId;
+      toast(`🔫 Equipped ${getActiveWeapon().name}.`);
+      autoSave(); updateHUD(); openManualsLibraryModal();
+    };
+  });
+  modalBackdrop.classList.add('open');
+}
+
 function teleportTo(x: number, y: number, label: string): void {
   if (activeInteriorId) {
     activeInteriorId = null;
@@ -1645,16 +2092,20 @@ function openSaveModal(): void {
 
   modalCard.innerHTML = `
     <div class="modal-hdr">
-      <div><div class="kicker">MILESTONE 3.5 · STREET &amp; VEHICULAR COMBAT</div><div class="m-title">Save / Load, Fast Travel &amp; Interiors</div></div>
+      <div><div class="kicker">MILESTONE 3.5 · TURN-BASED COMBAT, WORKSHOP, DOJO &amp; BOOKSTORES</div><div class="m-title">Save / Load, Fast Travel &amp; Interiors</div></div>
       <button class="close-btn" id="m-close">✕</button>
     </div>
     <div class="modal-body">
       <div class="sec-title">WALKABLE 3D CUTAWAY INTERIORS</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">
-        <button class="btn cyan" id="int-garage">Tidewater Garage</button>
-        <button class="btn cyan" id="int-pod">Sleep Pod #04</button>
-        <button class="btn cyan" id="int-diner">Noodle Diner</button>
-        <button class="btn cyan" id="int-bluffs">Bluffs Exchange</button>
+        <button class="btn amber" id="int-workshop">Weapon Workshop</button>
+        <button class="btn amber" id="int-dojo">Iron Tide Dojo</button>
+        <button class="btn cyan" id="int-book-stella">Stella Bookstore</button>
+        <button class="btn cyan" id="int-book-vespera">Vespera Bookstore</button>
+        <button class="btn" id="int-garage">Tidewater Garage</button>
+        <button class="btn" id="int-pod">Sleep Pod #04</button>
+        <button class="btn" id="int-diner">Noodle Diner</button>
+        <button class="btn" id="int-bluffs">Bluffs Exchange</button>
         <button class="btn amber" id="int-shuttle">Nomad Shuttle Cabin</button>
         <button class="btn ${state.solvedPanels.has('panel_black_market') ? 'amber' : 'dim'}" id="int-vault" ${state.solvedPanels.has('panel_black_market') ? '' : 'disabled'}>Fixer Vault ${state.solvedPanels.has('panel_black_market') ? '' : '(Locked)'}</button>
       </div>
@@ -1665,7 +2116,7 @@ function openSaveModal(): void {
         <button class="btn combat-btn" id="tp-viaduct">Viaduct Pursuit Zone</button>
         <button class="btn cyan" id="tp-vespera">Vespera Boardwalk</button>
         <button class="btn amber" id="tp-spaceport">Vespera Spaceport</button>
-        <button class="btn amber" id="btn-unlock-all">Unlock All Vehicles, Weapons &amp; Relics</button>
+        <button class="btn amber" id="btn-unlock-all">Unlock All Vehicles, Weapons, Moves, Blueprints &amp; Ores</button>
       </div>
       <div class="sec-title">PERSISTENT SAVE SLOTS (SaveDataV1)</div>
       ${slotsHtml}
@@ -1682,6 +2133,10 @@ function openSaveModal(): void {
   `;
 
   modalCard.querySelector('#m-close')!.addEventListener('click', closeModal);
+  modalCard.querySelector('#int-workshop')!.addEventListener('click', () => enterInteriorRoom('weapon_workshop'));
+  modalCard.querySelector('#int-dojo')!.addEventListener('click', () => enterInteriorRoom('combat_dojo'));
+  modalCard.querySelector('#int-book-stella')!.addEventListener('click', () => enterInteriorRoom('stella_bookstore'));
+  modalCard.querySelector('#int-book-vespera')!.addEventListener('click', () => enterInteriorRoom('vespera_bookstore'));
   modalCard.querySelector('#int-garage')!.addEventListener('click', () => enterInteriorRoom('tidewater_garage'));
   modalCard.querySelector('#int-pod')!.addEventListener('click', () => enterInteriorRoom('sleep_pod'));
   modalCard.querySelector('#int-diner')!.addEventListener('click', () => enterInteriorRoom('noodle_diner'));
@@ -1698,8 +2153,10 @@ function openSaveModal(): void {
   modalCard.querySelector('#tp-spaceport')!.addEventListener('click', () => teleportTo(68.5, 3.5, 'Vespera Beach — Orbital Spaceport'));
   modalCard.querySelector('#btn-unlock-all')!.addEventListener('click', () => {
     VEHICLES.forEach(v => state.ownedVehicles.add(v.id));
-    WEAPONS.forEach(w => state.ownedWeapons.add(w.id));
-    state.activeWeaponId = 'arc_carbine';
+    (['slug_pistol', 'flechette_smg', 'gauss_rifle', 'pulse_pistol', 'arc_carbine', 'prism_laser', 'ion_scatter', 'cryo_emitter', 'graviton_rifle', 'aether_annihilator'] as WeaponId[]).forEach(id => state.ownedWeapons.add(id));
+    BLUEPRINTS.forEach(bp => state.blueprints.add(bp.id));
+    ['ma_street_jab', 'ma_iron_palm', 'ma_cyclone_kick', 'ma_dragon_upper', 'ma_hundred_fist', 'ma_void_counter', 'sw_vibro_slash', 'sw_iaijutsu_draw', 'sw_twin_moon', 'sw_crimson_cleave', 'sw_tempest_petals', 'sw_aether_rift'].forEach(id => state.learnedMoves.add(id));
+    state.activeWeaponId = 'prism_laser';
     state.activeStreetVehicleId = 'hover_car';
     state.vehHull = 100;
     state.hp = 100;
@@ -1710,12 +2167,14 @@ function openSaveModal(): void {
       state.collectedArtifacts.add(id);
       if (state.equippedArtifacts.size < 3) state.equippedArtifacts.add(id);
     });
-    state.ores.cobalt = (state.ores.cobalt ?? 0) + 3;
-    state.ores.cryo = (state.ores.cryo ?? 0) + 2;
+    state.ores.ferrite = (state.ores.ferrite ?? 0) + 8;
+    state.ores.cobalt = (state.ores.cobalt ?? 0) + 6;
+    state.ores.cryo = (state.ores.cryo ?? 0) + 5;
+    state.ores.aether = (state.ores.aether ?? 0) + 4;
     state.player.mounted = false;
     mountAnim = null;
     parkVehicleBesidePlayer();
-    toast('★ Unlocked All Vehicles, Weapons, Shuttle, 3 Relics & 3,500 CR!');
+    toast('★ Unlocked Vehicles, Projectile/Energy/Particle Arms, Martial & Sword Styles, Blueprints, Ores & 3,500 CR!');
     autoSave(); updateHUD(); closeModal();
   });
   modalCard.querySelectorAll<HTMLButtonElement>('[data-save]').forEach(b => {
@@ -1878,7 +2337,7 @@ function updateHUD(): void {
     ? `<span class="badge">${bp.theme === 'shuttle' ? 'SHUTTLE HOME' : 'INTERIOR'}</span> <strong>${bp.title}</strong> — Walk to glowing pads &amp; press [E] (or [F] to exit)${boostTag}`
     : job
       ? `<span class="badge">${job.kind === 'smuggle' ? 'SMUGGLE' : job.kind === 'bounty' ? 'BOUNTY' : 'CONTRACT'}</span> <strong>${job.title}</strong> → ${targetLabel} <span class="cr">(${Math.round(job.reward * getPayMult(job))} CR)</span>${jobExtra}${boostTag}`
-      : `<span class="badge">SANDBOX</span> Click/[J] to fire, [X] EMP, [Shift] Dash — or explore Stella &amp; Vespera!${boostTag}`;
+      : `<span class="badge">SANDBOX</span> Visit Workshop, Dojo &amp; Bookstores · [B] Manuals &amp; Gear · [J] Duel Nearby${boostTag}`;
 
   // Sync Combat Vitals HUD (Milestone 3.5)
   const vitalsEl = document.getElementById('hud-vitals');
@@ -1897,19 +2356,16 @@ function updateHUD(): void {
   const valStims = document.getElementById('val-stims'); if (valStims) valStims.textContent = `${state.stims}`;
   const valWeap = document.getElementById('val-weapon');
   if (valWeap) {
-    valWeap.textContent = state.player.mounted && sv
-      ? (sv.id === 'hover_car' ? 'Twin Plasma' : sv.id === 'hover_bike' ? 'Nose Blasters' : 'Bike Sidearm')
-      : getActiveWeapon().name.replace('Tidewater ', '').replace('Syndicate ', '');
+    valWeap.textContent = `${getActiveWeapon().name.replace('Tidewater ', '').replace('Founders ', '')} · ${state.learnedMoves.size} Moves`;
   }
-  const empBtn = document.getElementById('btn-emp');
-  if (empBtn) empBtn.textContent = empCooldown > 0 ? `EMP (${Math.ceil(empCooldown)}s)` : 'EMP [X]';
-  const tEmp = document.getElementById('tbtn-emp');
-  if (tEmp) tEmp.textContent = empCooldown > 0 ? `${Math.ceil(empCooldown)}s` : 'EMP';
-  const tFire = document.getElementById('tbtn-fire');
-  if (tFire) tFire.style.display = activeInteriorId ? 'none' : 'flex';
+  const tDuel = document.getElementById('tbtn-duel');
+  if (tDuel) {
+    tDuel.style.display = activeInteriorId && activeInteriorId !== 'combat_dojo' ? 'none' : 'flex';
+    tDuel.textContent = activeInteriorId === 'combat_dojo' ? 'SPAR' : 'DUEL';
+  }
 
   const promptEl = document.getElementById('interact-prompt')!;
-  if (nearest) { promptEl.textContent = nearest.label; promptEl.style.display = 'block'; }
+  if (nearest && !battleArena.isOpen) { promptEl.textContent = nearest.label; promptEl.style.display = 'block'; }
   else promptEl.style.display = 'none';
 
   // Sync mobile/touch action buttons
@@ -1921,6 +2377,8 @@ function updateHUD(): void {
         ? (nearest.obj.theme === 'shuttle' ? 'BOARD' : 'ENTER')
         : nearest.kind === 'interior_hotspot'
           ? (nearest.obj.action === 'exit' ? 'EXIT' : 'USE')
+          : nearest.kind === 'enemy' ? 'DUEL'
+          : nearest.kind === 'blueprint' ? 'PLAN'
           : nearest.kind === 'npc' ? 'TALK'
           : nearest.kind === 'wiring_panel' ? 'HACK'
           : nearest.kind === 'rooftop_lift' ? 'LIFT'
@@ -1946,6 +2404,7 @@ function updateHUD(): void {
 }
 
 function toggleMount(): void {
+  if (battleArena.isOpen) return;
   if (activeInteriorId) {
     exitInteriorRoom();
     return;
@@ -1956,14 +2415,13 @@ function toggleMount(): void {
 
   if (!state.player.mounted) {
     if (state.vehHull <= 0) {
-      toast('🔧 Vehicle hull is disabled (0/100)! Repair at Tidewater Garage or any Terminal for 45 CR.');
+      toast('🔧 Vehicle hull is disabled (0/100)! Repair at Tidewater Garage, Weapon Workshop, or any Terminal for 45 CR.');
       return;
     }
     if (state.player.z > 0.35) {
       toast('Descend to street level to mount your vehicle.');
       return;
     }
-    // If parked nearby on street level, board it right where it sits; otherwise recall beside player!
     if (parkedVehicle && parkedVehicle.id === sv.id) {
       const dist = Math.hypot(state.player.x - parkedVehicle.x, state.player.y - parkedVehicle.y);
       if (dist <= 2.8) {
@@ -1994,7 +2452,7 @@ function toggleMount(): void {
 }
 
 function cycleStreetVehicle(): void {
-  if (mountAnim) return;
+  if (mountAnim || battleArena.isOpen) return;
   const ownedStreet = STREET_VEH_IDS.filter(id => state.ownedVehicles.has(id));
   if (ownedStreet.length <= 1) {
     toast('Purchase Hover Bike or Hover Car (or use Save/Load → Unlock All) to swap rides!');
@@ -2016,14 +2474,14 @@ function cycleStreetVehicle(): void {
 // --- Controls (Keyboard + Unified Pointer Orbit/Pinch + Virtual Directional Thumbstick) ---
 const keys = new Set<string>();
 window.addEventListener('keydown', e => {
+  if (battleArena.isOpen) return;
   if (modalBackdrop.classList.contains('open')) { if (e.key === 'Escape') closeModal(); return; }
   const k = e.key.toLowerCase(); keys.add(k);
   if (k === 'e' || k === ' ') { e.preventDefault(); triggerInteract(); }
   else if (k === 'f') toggleMount();
   else if (k === 'v') cycleStreetVehicle();
-  else if (k === 'j') triggerPlayerFire();
-  else if (k === 'x') triggerEmpPulse();
-  else if (k === 'shift') triggerDodgeDash();
+  else if (k === 'b') openManualsLibraryModal();
+  else if (k === 'j') triggerDuelNearest();
   else if (k === 'h') useMedStim();
   else if (k === 'q') scene3d.camState.targetAzimuth -= Math.PI * 0.5;
   else if (k === 'r') scene3d.camState.targetAzimuth += Math.PI * 0.5;
@@ -2040,18 +2498,15 @@ window.addEventListener('keydown', e => {
 });
 window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 
-// Unified Pointer Camera Orbit (1 finger / mouse drag), Pinch-to-Zoom (2 fingers), & Crisp Click-to-Shoot!
+// Unified Pointer Camera Orbit (1 finger / mouse drag) & Pinch-to-Zoom (2 fingers)
 const camPointers = new Map<number, { x: number; y: number; startX: number; startY: number; moved: number; btn: number }>();
 let lastPinchDist = 0;
 const canvasEl = scene3d.renderer.domElement;
 
-canvasEl.addEventListener('contextmenu', e => {
-  e.preventDefault();
-  if (!modalBackdrop.classList.contains('open') && !activeInteriorId) triggerEmpPulse();
-});
+canvasEl.addEventListener('contextmenu', e => e.preventDefault());
 
 canvasEl.addEventListener('pointerdown', e => {
-  if (modalBackdrop.classList.contains('open')) return;
+  if (modalBackdrop.classList.contains('open') || battleArena.isOpen) return;
   canvasEl.setPointerCapture(e.pointerId);
   camPointers.set(e.pointerId, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, moved: 0, btn: e.button });
   if (camPointers.size === 2) {
@@ -2081,19 +2536,14 @@ canvasEl.addEventListener('pointermove', e => {
 });
 
 const releaseCamPointer = (e: PointerEvent) => {
-  const rec = camPointers.get(e.pointerId);
   camPointers.delete(e.pointerId);
   if (camPointers.size < 2) lastPinchDist = 0;
-  // Crisp desktop left-click (< 7px movement) fires straight at the clicked 3D ground coordinate!
-  if (rec && rec.btn === 0 && e.pointerType === 'mouse' && rec.moved < 7 && !activeInteriorId && !modalBackdrop.classList.contains('open')) {
-    const aim = scene3d.screenToGrid(e.clientX, e.clientY, state.player.z);
-    if (aim) triggerPlayerFire(aim.x, aim.y);
-  }
 };
 canvasEl.addEventListener('pointerup', releaseCamPointer);
 canvasEl.addEventListener('pointercancel', releaseCamPointer);
 
 canvasEl.addEventListener('wheel', e => {
+  if (battleArena.isOpen) return;
   e.preventDefault();
   scene3d.camState.zoom = Math.max(0.42, Math.min(2.1, scene3d.camState.zoom * (e.deltaY < 0 ? 1.09 : 0.92)));
 }, { passive: false });
@@ -2148,7 +2598,7 @@ function resetJoystick(): void {
 joyBase.addEventListener('pointerdown', e => {
   e.preventDefault();
   e.stopPropagation();
-  if (joyPointerId !== null) return;
+  if (joyPointerId !== null || battleArena.isOpen) return;
   joyPointerId = e.pointerId;
   joyBase.setPointerCapture(e.pointerId);
   joyBase.classList.add('active');
@@ -2195,21 +2645,19 @@ btnMobileMenu.onclick = () => {
   btnMobileMenu.textContent = open ? '✕ Close' : '☰ Menu';
 };
 
-// Right-hand Touch Buttons + Tappable Interact Prompt + Combat Triggers
+// Right-hand Touch Buttons + Tappable Interact Prompt + Combat/Manuals Triggers
 document.getElementById('interact-prompt')!.onclick = () => triggerInteract();
 document.getElementById('tbtn-use')!.onclick = () => triggerInteract();
-document.getElementById('tbtn-fire')!.onclick = () => triggerPlayerFire();
-document.getElementById('tbtn-emp')!.onclick = () => triggerEmpPulse();
-document.getElementById('tbtn-dash')!.onclick = () => triggerDodgeDash();
+document.getElementById('tbtn-duel')!.onclick = () => triggerDuelNearest();
+document.getElementById('tbtn-manuals')!.onclick = () => { closeDrawer(); openManualsLibraryModal(); };
 document.getElementById('tbtn-mount')!.onclick = () => toggleMount();
 document.getElementById('tbtn-swap')!.onclick = () => cycleStreetVehicle();
 document.getElementById('tbtn-rot-l')!.onclick = () => { scene3d.camState.targetAzimuth -= Math.PI * 0.5; };
 document.getElementById('tbtn-rot-r')!.onclick = () => { scene3d.camState.targetAzimuth += Math.PI * 0.5; };
 document.getElementById('tbtn-save')!.onclick = () => { closeDrawer(); openSaveModal(); };
 
-document.getElementById('btn-fire')!.onclick = () => triggerPlayerFire();
-document.getElementById('btn-emp')!.onclick = () => triggerEmpPulse();
-document.getElementById('btn-dash')!.onclick = () => triggerDodgeDash();
+document.getElementById('btn-manuals')!.onclick = () => { closeDrawer(); openManualsLibraryModal(); };
+document.getElementById('btn-duel')!.onclick = () => { closeDrawer(); triggerDuelNearest(); };
 document.getElementById('btn-stim')!.onclick = () => useMedStim();
 
 document.querySelectorAll<HTMLButtonElement>('[data-mood]').forEach(btn => {
@@ -2252,8 +2700,8 @@ if (existingAuto) {
   toast(`Resumed Auto-Save (${existingAuto.districtName}).`);
 } else {
   toast(autoTouch
-    ? 'Welcome to Stella Beach! Tap FIRE to engage raiders, EMP to stun drones, or RIDE for vehicular combat!'
-    : 'Welcome to Stella Beach! Click or press [J] to fire, [X] for EMP pulse, [Shift] to dodge-dash, or [F] to mount up!');
+    ? 'Welcome to Stella Beach! Visit the Weapon Workshop, Dojo & Bookstores in both cities — tap DUEL near patrols for 1v1 turn-based combat!'
+    : 'Welcome to Stella Beach! Visit the Weapon Workshop, Iron Tide Dojo & Bookstores in both cities — press [B] for Manuals or [J] to duel nearby!');
 }
 updateHUD();
 
@@ -2266,14 +2714,16 @@ function tick(now: number): void {
   const dt = Math.min(0.05, (now - lastTs) / 1000);
   lastTs = now;
   const t = now / 1000;
+
+  // Pause overworld simulation cleanly while 1-on-1 Turn-Based Battle Arena is open!
+  if (battleArena.isOpen) return;
+
   if (warnCooldown > 0) warnCooldown -= dt;
   if (interactPulse > 0) interactPulse = Math.max(0, interactPulse - dt * 2.5);
   if (noodleBoostTimer > 0) noodleBoostTimer = Math.max(0, noodleBoostTimer - dt);
   if (smuggleScanCooldown > 0) smuggleScanCooldown -= dt;
   if (fragileBumpCooldown > 0) fragileBumpCooldown -= dt;
-  if (fireCooldown > 0) fireCooldown = Math.max(0, fireCooldown - dt);
-  if (empCooldown > 0) empCooldown = Math.max(0, empCooldown - dt);
-  if (dashCooldown > 0) dashCooldown = Math.max(0, dashCooldown - dt);
+  if (encounterCooldown > 0) encounterCooldown = Math.max(0, encounterCooldown - dt);
   if (shieldRegenDelay > 0) shieldRegenDelay = Math.max(0, shieldRegenDelay - dt);
   else if (state.shield < 60 && !activeInteriorId) {
     state.shield = Math.min(60, state.shield + 9 * dt);
@@ -2340,22 +2790,9 @@ function tick(now: number): void {
     }
   }
 
-  // Dodge-Dash burst movement (invulnerable frames!)
-  if (dashActiveTimer > 0 && !activeInteriorId) {
-    dashActiveTimer = Math.max(0, dashActiveTimer - dt);
-    const sv = state.player.mounted ? getBestStreetVehicle() : null;
-    const dashSpd = (sv ? sv.speed * 1.9 : 11.5);
-    const nx = state.player.x + dashDirX * dashSpd * dt;
-    const ny = state.player.y + dashDirY * dashSpd * dt;
-    const rz = resolveWalkableZ(world, nx, ny, state.player.z, state.player.x, state.player.y, state.player.mounted, !!sv?.canCrossCanal, isCheckpointOpen());
-    if (typeof rz === 'number') {
-      state.player.x = nx; state.player.y = ny; state.player.z = rz;
-    }
-  }
-
   let ix = 0, iy = 0;
   let speedScale = 1;
-  if (!modalBackdrop.classList.contains('open') && !mountAnim && !liftAnim && dashActiveTimer <= 0) {
+  if (!modalBackdrop.classList.contains('open') && !mountAnim && !liftAnim) {
     if (keys.has('w') || keys.has('arrowup')) iy -= 1;
     if (keys.has('s') || keys.has('arrowdown')) iy += 1;
     if (keys.has('a') || keys.has('arrowleft')) ix -= 1;
@@ -2367,7 +2804,8 @@ function tick(now: number): void {
     }
   }
 
-  if (ix !== 0 || iy !== 0) {
+  const isMoving = ix !== 0 || iy !== 0;
+  if (isMoving) {
     const l = Math.hypot(ix, iy); ix /= l; iy /= l;
     const snappedIsoAngle =
       Math.round((scene3d.camState.azimuth - Math.PI * 0.25) / (Math.PI * 0.5)) * (Math.PI * 0.5);
@@ -2415,7 +2853,7 @@ function tick(now: number): void {
       }
       state.player.yaw = Math.atan2(wx, wy);
 
-      // Contraband Checkpoint Scanner Enforcement (Milestone 3.4 + 3.5 Pursuit Drone!)
+      // Contraband Checkpoint Scanner Enforcement -> 1-on-1 Directorate Patrol Drone Turn Battle
       if (
         activeJobNow?.kind === 'smuggle' &&
         !isSmuggleProtected() &&
@@ -2424,20 +2862,28 @@ function tick(now: number): void {
         state.player.y > 2.2 && state.player.y < 6.0 &&
         state.player.z < 0.5
       ) {
-        smuggleScanCooldown = 6.5;
-        scene3d.combat.spawnPursuitDrone(13.6, 4.6);
+        smuggleScanCooldown = 20.0;
         adjustFactionRep('bluffs_guild', -8);
-        toast('🚨 Directorate Checkpoint scanner tripped! Pursuit Drone deployed — fight back with [Click/J], stun with [X] EMP, or run!');
-        autoSave(); updateHUD();
+        startTurnBattle({
+          id: 'checkpoint_intercept_drone',
+          kind: 'directorate_drone',
+          name: 'Directorate Checkpoint Interceptor',
+          maxHp: 88,
+          maxShield: 45,
+          damage: 13,
+          rewardCr: 95
+        }, false);
+        return;
       }
     }
   }
 
-  // Update Street & Vehicular Combat Simulation (Milestone 3.5)
+  // Roaming Overworld Patrols + Low-Frequency Turn-Based Encounter Randomizer
   if (!activeInteriorId) {
     const playerWanted =
       (activeJobNow?.kind === 'smuggle' && !isSmuggleProtected()) ||
       (state.factions.bluffs_guild ?? 0) < 0;
+
     scene3d.combat.update({
       dt,
       t,
@@ -2445,24 +2891,28 @@ function tick(now: number): void {
       playerY: state.player.y,
       playerZ: state.player.z,
       playerMounted: state.player.mounted,
-      playerInvuln: dashActiveTimer > 0,
+      playerInvuln: false,
       playerWanted,
       paused: modalBackdrop.classList.contains('open'),
       onPlayerHit: (dmg) => handlePlayerHit(dmg),
-      onEnemyKilled: (ev) => {
-        state.credits += ev.rewardCr;
-        state.bountiesCleared += 1;
-        if (activeJobNow?.kind === 'bounty') {
-          jobKills += 1;
-          const req = activeJobNow.bountyTargetCount ?? 2;
-          toast(`💥 Neutralized ${ev.name} (+${ev.rewardCr} CR) · Bounty ${Math.min(jobKills, req)}/${req}!`);
-        } else {
-          toast(`💥 Neutralized ${ev.name} (+${ev.rewardCr} CR bounty)!`);
-        }
-        if (ev.factionOnKill && ev.repOnKill) adjustFactionRep(ev.factionOnKill, ev.repOnKill, true);
-        autoSave(); updateHUD();
-      }
+      onEnemyKilled: () => {}
     });
+
+    // Low-Frequency Encounter Randomizer:
+    // Checks once every 2.5s ONLY while moving outdoors in danger zones (8% chance, 14% if wanted),
+    // gated behind a strict 45s post-battle calm cooldown!
+    if (isMoving && encounterCooldown <= 0 && !modalBackdrop.classList.contains('open') && state.player.z < 0.5) {
+      encounterCheckTimer += dt;
+      if (encounterCheckTimer >= 2.5) {
+        encounterCheckTimer = 0;
+        const cand = scene3d.combat.getAmbushCandidate(state.player.x, state.player.y, playerWanted);
+        const chance = playerWanted ? 0.14 : 0.08;
+        if (cand && Math.random() < chance) {
+          startTurnBattle(cand, false);
+          return;
+        }
+      }
+    }
   }
 
   for (const node of world.oreNodes) {
@@ -2493,6 +2943,7 @@ function tick(now: number): void {
     checkpointOpen: isCheckpointOpen(),
     circuits: state.circuits,
     collectedArtifacts: state.collectedArtifacts,
+    collectedBlueprints: state.blueprints,
     equippedArtifacts: state.equippedArtifacts,
     shuttleUpgrades: state.shuttleUpgrades,
     shuttleLightMode: state.shuttleLightMode,

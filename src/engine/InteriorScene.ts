@@ -23,7 +23,12 @@ export type InteriorAction =
   | 'shuttle_refinery'
   | 'shuttle_artifacts'
   | 'shuttle_bunk'
-  | 'black_market_fence';
+  | 'black_market_fence'
+  | 'weapon_workshop'
+  | 'dojo_train'
+  | 'dojo_spar'
+  | 'bookstore_stella'
+  | 'bookstore_vespera';
 
 export interface InteriorHotspot {
   id: string;
@@ -153,6 +158,10 @@ export class InteriorSceneManager {
     else if (id === 'bluffs_exchange') bp = this.buildExchangeLounge(id, 'The Bluffs Exchange', 'Stella Beach · High-Value Brokerage');
     else if (id === 'spaceport_concourse') bp = this.buildExchangeLounge(id, 'Vespera Spaceport Concourse', 'Vespera Beach · Orbital Terminal');
     else if (id === 'black_market') bp = this.buildBlackMarketVault();
+    else if (id === 'weapon_workshop') bp = this.buildWeaponWorkshop();
+    else if (id === 'combat_dojo') bp = this.buildCombatDojo();
+    else if (id === 'stella_bookstore') bp = this.buildBookstore(id, 'Tidewater Ink & Manuals', 'Stella Beach · Combat Scrolls & Blueprints', false);
+    else if (id === 'vespera_bookstore') bp = this.buildBookstore(id, 'Vespera Grand Athenaeum', 'Vespera Beach · Martial & Particle Archives', true);
     else bp = this.buildNomadShuttle();
 
     // Add glowing floor interaction discs for every hotspot
@@ -928,6 +937,293 @@ export class InteriorSceneManager {
         { id: 'bm_exit', x: 0.0, y: 1.55, label: '[E] Climb Hatch → Crossroads South Alley', action: 'exit', accent: 'cyan' }
       ],
       defaultZoom: 1.18
+    };
+  }
+
+  // --------------------------------------------------------------------------
+  // 3.5A — TIDEWATER FORGE & WEAPON WORKSHOP (Craft Weapons from Ores + Blueprints)
+  // --------------------------------------------------------------------------
+  private buildWeaponWorkshop(): InteriorBlueprint {
+    this.buildCutawayRoomShell(5.2, 4.2, 2.95, this.mats.grate, this.mats.container_rust, this.mats.amber);
+
+    // Neon FORGE & ARMORY wall sign
+    this.addBox(this.root, 2.55, 0.38, 0.1, this.mats.getSignMat('WEAPON FORGE', false), 0.2, 2.42, -4.08, false);
+
+    // Central plasma crucible / anvil workbench on North side
+    this.addBox(this.root, 3.2, 0.92, 1.05, this.mats.dark_steel, 0.2, 0.46, -2.75);
+    this.addBox(this.root, 3.28, 0.08, 1.12, this.mats.rust_steel, 0.2, 0.94, -2.75);
+
+    // Spinning plasma weapon prototype & cyan holographic blueprint rings over anvil
+    const protoGeo = new THREE.OctahedronGeometry(0.28, 1);
+    const protoMat = new THREE.MeshBasicMaterial({ color: '#ff8a3d', wireframe: true });
+    const proto = new THREE.Mesh(protoGeo, protoMat);
+    proto.position.set(0.2, 1.52, -2.75);
+    const holoRingGeo = new THREE.TorusGeometry(0.5, 0.035, 8, 24);
+    const holoRing = new THREE.Mesh(holoRingGeo, this.mats.cyan);
+    holoRing.position.set(0.2, 1.52, -2.75);
+    holoRing.rotation.x = Math.PI * 0.4;
+    this.root.add(proto, holoRing);
+    this.spinners.push(proto, holoRing);
+    this.disposables.push(protoGeo, protoMat, holoRingGeo);
+
+    // Illuminated weapon rack on West wall (Projectile, Energy, Particle display rifles & blades)
+    this.addBox(this.root, 0.42, 2.1, 3.4, this.mats.dark_steel, -4.8, 1.05, -0.4);
+    const gunColors = ['#ffaa44', '#5ceef7', '#d86bff'];
+    for (let i = 0; i < 3; i++) {
+      const m = new THREE.MeshBasicMaterial({ color: gunColors[i] });
+      this.disposables.push(m);
+      this.addBox(this.root, 0.14, 0.18, 1.05, m, -4.52, 0.78 + i * 0.52, -1.2 + i * 0.8, false);
+    }
+
+    // Stacked raw mineral ore bins (Ferrite, Cobalt, Cryo, Aether) along North-East corner
+    const oreMats = [
+      new THREE.MeshStandardMaterial({ color: '#c47b4a', roughness: 0.6, metalness: 0.5 }),
+      new THREE.MeshStandardMaterial({ color: '#4589d6', roughness: 0.45, metalness: 0.6 }),
+      new THREE.MeshStandardMaterial({ color: '#6ff2ff', emissive: '#228fa6', emissiveIntensity: 0.7 }),
+      new THREE.MeshStandardMaterial({ color: '#c968ff', emissive: '#6e28b5', emissiveIntensity: 0.8 })
+    ];
+    this.disposables.push(...oreMats);
+    for (let i = 0; i < 4; i++) {
+      const bx = 2.65 + (i % 2) * 1.1;
+      const bz = -3.1 + Math.floor(i / 2) * 1.05;
+      this.addBox(this.root, 0.88, 0.56, 0.88, this.mats.hull_olive, bx, 0.28, bz);
+      const chunkGeo = new THREE.DodecahedronGeometry(0.28, 0);
+      const chunk = new THREE.Mesh(chunkGeo, oreMats[i]);
+      chunk.position.set(bx, 0.68, bz);
+      this.root.add(chunk);
+      this.disposables.push(chunkGeo);
+    }
+
+    // Forge vents + warm orange/cyan lighting
+    this.addLight('#ff8f3a', 3.6, 13, 0.2, 2.6, -2.0);
+    this.addLight('#5ceef7', 2.8, 12, -2.8, 2.3, -0.4);
+    this.addBloom(this.mats.glowAmberTex, 0.2, 1.52, -2.75, 2.6, 2.2, 0.58);
+    this.addBloom(this.mats.glowCyanTex, -4.4, 1.35, -0.4, 2.0, 2.0, 0.42);
+
+    // Exit mat
+    this.addBox(this.root, 1.5, 0.06, 0.95, this.mats.cyan, 0.0, 0.03, 3.65, false);
+
+    return {
+      id: 'weapon_workshop',
+      title: 'Tidewater Forge & Weapon Workshop',
+      subtitle: 'Stella Beach · Craft Projectile, Energy & Particle Arms',
+      theme: 'slums',
+      bgColor: '#120e12',
+      spawn: { x: 0.0, y: 1.05 },
+      walkBounds: { minX: -1.95, maxX: 2.15, minY: -0.85, maxY: 1.75 },
+      obstacles: [
+        { minX: -0.95, maxX: 1.1, minY: -1.8, maxY: -0.95 }, // anvil workbench
+        { minX: 1.0, maxX: 2.35, minY: -1.9, maxY: -0.75 }, // ore bins
+        { minX: -2.6, maxX: -2.1, minY: -1.5, maxY: 1.0 } // weapon rack
+      ],
+      hotspots: [
+        { id: 'ws_forge', x: 0.1, y: -0.45, label: '[E] Weapon Forge & Blueprint Bench (Craft Arms / Repair)', action: 'weapon_workshop', accent: 'amber' },
+        { id: 'ws_exit', x: 0.0, y: 1.65, label: '[E] Exit Workshop → Stella Beach Industrial Row', action: 'exit', accent: 'cyan' }
+      ],
+      defaultZoom: 1.15
+    };
+  }
+
+  // --------------------------------------------------------------------------
+  // 3.5B — IRON TIDE MARTIAL & SWORD DOJO (Learn Styles + Live Sparring Ring!)
+  // --------------------------------------------------------------------------
+  private buildCombatDojo(): InteriorBlueprint {
+    const tatamiMat = new THREE.MeshStandardMaterial({ color: '#9c8657', roughness: 0.92, metalness: 0.02 });
+    const timberMat = new THREE.MeshStandardMaterial({ color: '#3b2419', roughness: 0.85, metalness: 0.08 });
+    const redMat = new THREE.MeshStandardMaterial({ color: '#8f2626', roughness: 0.78 });
+    const lanternMat = new THREE.MeshBasicMaterial({ color: '#ffca66' });
+    this.disposables.push(tatamiMat, timberMat, redMat, lanternMat);
+
+    this.buildCutawayRoomShell(5.6, 4.6, 3.0, tatamiMat, timberMat, redMat);
+
+    // Traditional cyberpunk dojo sparring mat center border
+    this.addBox(this.root, 5.4, 0.04, 4.2, redMat, 0.0, 0.02, 0.15, false);
+    this.addBox(this.root, 4.8, 0.05, 3.6, tatamiMat, 0.0, 0.03, 0.15, false);
+
+    // Neon DOJO calligraphy plaque on North wall
+    this.addBox(this.root, 2.5, 0.42, 0.1, this.mats.getSignMat('IRON TIDE DOJO', false), 0.0, 2.45, -4.48, false);
+
+    // Glowing Katana & Vibro-Blade rack along West wall
+    this.addBox(this.root, 0.36, 1.65, 2.8, timberMat, -5.15, 0.82, -0.6);
+    const bladeMat = new THREE.MeshBasicMaterial({ color: '#5ceef7' });
+    const goldBladeMat = new THREE.MeshBasicMaterial({ color: '#ffbe55' });
+    this.disposables.push(bladeMat, goldBladeMat);
+    for (let i = 0; i < 3; i++) {
+      this.addBox(this.root, 0.08, 0.09, 1.8, i === 1 ? goldBladeMat : bladeMat, -4.92, 0.62 + i * 0.42, -0.6, false);
+    }
+
+    // Sensei Kenji figure standing on North dais
+    this.addBox(this.root, 2.2, 0.22, 1.2, timberMat, -1.6, 0.11, -3.55);
+    const robeMat = new THREE.MeshStandardMaterial({ color: '#1c2432', roughness: 0.82 });
+    const sashMat = new THREE.MeshStandardMaterial({ color: '#d4443b', roughness: 0.75 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: '#d6a47e', roughness: 0.72 });
+    this.disposables.push(robeMat, sashMat, skinMat);
+    this.addBox(this.root, 0.48, 0.86, 0.34, robeMat, -1.6, 0.65, -3.55);
+    this.addBox(this.root, 0.52, 0.16, 0.38, sashMat, -1.6, 0.58, -3.55);
+    this.addBox(this.root, 0.28, 0.28, 0.28, skinMat, -1.6, 1.24, -3.55);
+
+    // Wooden Wing-Chun / Sparring Makiwara Dummy on North-East sparring corner
+    const dummyPostGeo = new THREE.CylinderGeometry(0.16, 0.2, 1.65, 10);
+    const dummyPost = new THREE.Mesh(dummyPostGeo, timberMat);
+    dummyPost.position.set(2.8, 0.82, -2.9);
+    dummyPost.castShadow = true;
+    const arm1 = this.addBox(this.root, 0.78, 0.1, 0.1, this.mats.amber, 2.8, 1.18, -2.9);
+    const arm2 = this.addBox(this.root, 0.1, 0.1, 0.72, this.mats.cyan, 2.8, 0.94, -2.9);
+    this.root.add(dummyPost);
+    this.spinners.push(arm1, arm2);
+    this.disposables.push(dummyPostGeo);
+
+    // Hanging warm paper lanterns flanking the dojo plaque
+    for (const lx of [-3.2, 3.2]) {
+      this.addBox(this.root, 0.36, 0.52, 0.36, lanternMat, lx, 2.48, -3.95, false);
+      this.addBloom(this.mats.glowAmberTex, lx, 2.48, -3.85, 2.2, 2.0, 0.48);
+    }
+
+    this.addLight('#ffba66', 3.4, 15, 0.0, 2.8, -1.5);
+    this.addLight('#5ceef7', 2.2, 11, 2.6, 2.2, -2.4);
+
+    // Exit mat
+    this.addBox(this.root, 1.5, 0.06, 0.95, this.mats.cyan, 0.0, 0.04, 4.05, false);
+
+    return {
+      id: 'combat_dojo',
+      title: 'Iron Tide Martial & Sword Dojo',
+      subtitle: 'Stella Beach · Master Martial Arts, Swordplay & Sparring',
+      theme: 'slums',
+      bgColor: '#16110d',
+      spawn: { x: 0.0, y: 1.25 },
+      walkBounds: { minX: -2.25, maxX: 2.35, minY: -1.35, maxY: 1.95 },
+      obstacles: [
+        { minX: -1.45, maxX: -0.15, minY: -2.15, maxY: -1.35 }, // Sensei dais
+        { minX: 1.15, maxX: 1.75, minY: -1.8, maxY: -1.15 } // training dummy
+      ],
+      hotspots: [
+        { id: 'dojo_train', x: -0.8, y: -0.9, label: '[E] Sensei Kenji · Learn Martial Arts & Sword Styles', action: 'dojo_train', accent: 'amber' },
+        { id: 'dojo_spar', x: 1.3, y: -0.55, label: '[E] Sparring Ring · Practice Turn-Based Combat (Safe)', action: 'dojo_spar', accent: 'cyan' },
+        { id: 'dojo_exit', x: 0.0, y: 1.85, label: '[E] Exit Dojo → Stella Beach', action: 'exit', accent: 'cyan' }
+      ],
+      defaultZoom: 1.1
+    };
+  }
+
+  // --------------------------------------------------------------------------
+  // 3.5C — BOOKSTORES IN BOTH CITIES (Stella Beach & Vespera Beach)
+  // --------------------------------------------------------------------------
+  private buildBookstore(
+    id: 'stella_bookstore' | 'vespera_bookstore',
+    title: string,
+    subtitle: string,
+    isVespera: boolean
+  ): InteriorBlueprint {
+    const floorMat = isVespera ? this.mats.bluffs_white : this.mats.grate;
+    const wallMat = isVespera ? this.mats.bluffs_white : this.mats.container_teal;
+    const trimMat = isVespera ? this.mats.cyan : this.mats.amber;
+    this.buildCutawayRoomShell(5.2, 4.2, 2.95, floorMat, wallMat, trimMat);
+
+    const shelfMat = new THREE.MeshStandardMaterial({
+      color: isVespera ? '#cfd8e4' : '#4a3222',
+      roughness: isVespera ? 0.35 : 0.85,
+      metalness: isVespera ? 0.2 : 0.05
+    });
+    const rugMat = new THREE.MeshStandardMaterial({
+      color: isVespera ? '#1e425e' : '#6e2c26',
+      roughness: 0.92
+    });
+    const spineColors = isVespera
+      ? ['#5ceef7', '#7fa8ff', '#d86bff', '#ffbe55', '#e6f0f8']
+      : ['#d9534f', '#f0ad4e', '#5bc0de', '#8e62b5', '#68b684'];
+    const spineMats = spineColors.map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.65 }));
+    this.disposables.push(shelfMat, rugMat, ...spineMats);
+
+    // Center reading rug
+    this.addBox(this.root, 3.6, 0.04, 2.4, rugMat, 0.0, 0.02, 0.3, false);
+
+    // Illuminated Bookstore Sign on North wall
+    this.addBox(
+      this.root,
+      2.75,
+      0.38,
+      0.1,
+      this.mats.getSignMat(isVespera ? 'ATHENAEUM' : 'INK & MANUALS', isVespera),
+      0.1,
+      2.42,
+      -4.08,
+      false
+    );
+
+    // Tall filled bookshelves along North & West walls
+    for (let s = 0; s < 3; s++) {
+      const sx = -2.8 + s * 2.4;
+      this.addBox(this.root, 1.9, 2.15, 0.56, shelfMat, sx, 1.07, -3.72);
+      for (let row = 0; row < 3; row++) {
+        for (let b = 0; b < 5; b++) {
+          const bm = spineMats[(s * 3 + row * 2 + b) % spineMats.length];
+          this.addBox(this.root, 0.26, 0.42, 0.36, bm, sx - 0.66 + b * 0.33, 0.48 + row * 0.62, -3.52, false);
+        }
+      }
+    }
+    for (let s = 0; s < 2; s++) {
+      const sz = -1.6 + s * 2.25;
+      this.addBox(this.root, 0.56, 2.05, 1.85, shelfMat, -4.75, 1.02, sz);
+      for (let row = 0; row < 3; row++) {
+        const bm = spineMats[(s + row) % spineMats.length];
+        this.addBox(this.root, 0.34, 0.4, 1.45, bm, -4.55, 0.48 + row * 0.6, sz, false);
+      }
+    }
+
+    // Reading & Manual Checkout Counter with floating holographic codex
+    this.addBox(this.root, 2.35, 0.9, 0.92, shelfMat, 1.85, 0.45, -1.75);
+    this.addBox(this.root, 2.42, 0.08, 0.98, isVespera ? this.mats.cyan : this.mats.amber, 1.85, 0.92, -1.75, false);
+
+    const codexGeo = new THREE.BoxGeometry(0.46, 0.09, 0.6);
+    const codex = new THREE.Mesh(codexGeo, isVespera ? this.mats.cyan : this.mats.amber);
+    codex.position.set(1.85, 1.38, -1.75);
+    codex.rotation.z = 0.22;
+    this.root.add(codex);
+    this.spinners.push(codex);
+    this.disposables.push(codexGeo);
+
+    // Warm cozy study lamp (Stella) vs crisp archival illumination (Vespera)
+    this.addLight(isVespera ? '#9fe8ff' : '#ffc87a', 3.4, 14, 0.6, 2.6, -1.2);
+    this.addLight(isVespera ? '#e5d4ff' : '#5ceef7', 2.4, 12, -2.5, 2.4, -1.4);
+    this.addBloom(isVespera ? this.mats.glowCyanTex : this.mats.glowAmberTex, 1.85, 1.38, -1.75, 2.2, 1.8, 0.52);
+
+    // Exit threshold pad
+    this.addBox(this.root, 1.5, 0.06, 0.95, this.mats.cyan, 0.0, 0.03, 3.65, false);
+
+    return {
+      id,
+      title,
+      subtitle,
+      theme: isVespera ? 'bluffs' : 'slums',
+      bgColor: isVespera ? '#172230' : '#14110f',
+      spawn: { x: 0.0, y: 1.05 },
+      walkBounds: { minX: -1.9, maxX: 2.15, minY: -0.95, maxY: 1.75 },
+      obstacles: [
+        { minX: 0.25, maxX: 1.65, minY: -1.35, maxY: -0.45 }, // checkout counter
+        { minX: -2.55, maxX: -2.0, minY: -1.7, maxY: 1.1 } // west shelves
+      ],
+      hotspots: [
+        {
+          id: isVespera ? 'bs_vespera' : 'bs_stella',
+          x: 0.85,
+          y: -0.05,
+          label: isVespera
+            ? '[E] Browse Vespera Grand Athenaeum (Buy & Read Manuals)'
+            : '[E] Browse Tidewater Ink & Manuals (Buy & Read Books)',
+          action: isVespera ? 'bookstore_vespera' : 'bookstore_stella',
+          accent: isVespera ? 'cyan' : 'amber'
+        },
+        {
+          id: 'bs_exit',
+          x: 0.0,
+          y: 1.65,
+          label: isVespera ? '[E] Exit Bookstore → Vespera Beach' : '[E] Exit Bookstore → Stella Beach',
+          action: 'exit',
+          accent: 'cyan'
+        }
+      ],
+      defaultZoom: 1.15
     };
   }
 }

@@ -17,7 +17,7 @@ html, body { width: 100%; height: 100%; height: 100dvh; overflow: hidden; oversc
 .badge { font-family: ui-monospace, monospace; font-size: 10px; font-weight: 700; color: #12171d; background: #f5ca64; padding: 1px 5px; border-radius: 3px; flex-shrink: 0; }
 .pill-tag { font-family: ui-monospace, monospace; font-size: 9.5px; padding: 1px 5px; border-radius: 3px; background: rgba(92, 230, 242, 0.16); color: #6cf2ff; margin-left: 4px; }
 
-#interact-prompt { position: fixed; bottom: 82px; left: 50%; transform: translateX(-50%); background: rgba(14, 21, 28, 0.94); border: 1px solid #5ce6f2; color: #e8f8ff; padding: 7px 14px; border-radius: 6px; font-family: ui-monospace, monospace; font-size: 12px; font-weight: 700; display: none; z-index: 25; pointer-events: auto; cursor: pointer; white-space: nowrap; max-width: calc(100vw - 24px); overflow: hidden; text-overflow: ellipsis; }
+#interact-prompt { position: fixed; bottom: 122px; left: 50%; transform: translateX(-50%); background: rgba(14, 21, 28, 0.94); border: 1px solid #5ce6f2; color: #e8f8ff; padding: 7px 14px; border-radius: 6px; font-family: ui-monospace, monospace; font-size: 12px; font-weight: 700; display: none; z-index: 25; pointer-events: auto; cursor: pointer; white-space: nowrap; max-width: calc(100vw - 24px); overflow: hidden; text-overflow: ellipsis; }
 
 #toasts { position: fixed; top: calc(max(12px, env(safe-area-inset-top)) + 52px); right: max(12px, env(safe-area-inset-right)); display: flex; flex-direction: column; gap: 6px; width: min(350px, calc(100vw - 24px)); pointer-events: none; z-index: 30; }
 .toast { background: rgba(14, 21, 28, 0.94); border: 1px solid rgba(92, 230, 242, 0.38); border-left: 3px solid #5ce6f2; padding: 8px 12px; border-radius: 5px; font-size: 12px; line-height: 1.35; }
@@ -406,4 +406,257 @@ textarea { width: 100%; background: #0d131a; color: #a8d8e6; border: 1px solid r
   }
   .v-bar { width: 40px; }
   .vital-weap { display: none; }
+}
+
+/* === MILESTONE 3.5 OVERHAUL: 1-ON-1 TURN-BASED SIDE-VIEW BATTLE ARENA === */
+#battle-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: rgba(5, 9, 14, 0.86);
+  backdrop-filter: blur(8px);
+  touch-action: auto;
+}
+#battle-overlay.open {
+  display: flex;
+}
+.battle-frame {
+  width: min(960px, 100%);
+  max-height: 94dvh;
+  display: flex;
+  flex-direction: column;
+  background: #0d141c;
+  border: 1px solid rgba(92, 238, 247, 0.45);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 24px 68px rgba(0, 0, 0, 0.8), 0 0 36px rgba(92, 238, 247, 0.16);
+}
+.battle-hud-bars {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: linear-gradient(180deg, #111b26, #0c131b);
+  border-bottom: 1px solid rgba(92, 238, 247, 0.22);
+}
+.bh-side { display: flex; flex-direction: column; gap: 4px; }
+.bh-side.right { text-align: right; }
+.bh-name {
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #edf6fc;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bh-side.right .bh-name { justify-content: flex-end; }
+.bh-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: ui-monospace, monospace;
+  font-size: 10.5px;
+  color: #9ec0d4;
+}
+.bh-row span { width: 28px; font-weight: 700; }
+.bh-row strong { min-width: 54px; text-align: right; color: #e8f4fc; }
+.bh-bar {
+  flex: 1;
+  height: 8px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.bh-fill { height: 100%; border-radius: 4px; transition: width 0.22s ease; }
+.bh-fill.hp { background: linear-gradient(90deg, #3ec478, #6effa5); }
+.bh-fill.ehp { background: linear-gradient(90deg, #cf344a, #ff6c7c); }
+.bh-fill.shd { background: linear-gradient(90deg, #35a8e0, #6ef8ff); }
+.bh-fill.foc { background: linear-gradient(90deg, #d68d24, #ffd866); }
+.bh-vs { text-align: center; padding: 0 6px; }
+.bh-loc {
+  font-family: ui-monospace, monospace;
+  font-size: 9.5px;
+  color: #8ab4c9;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+.bh-turn {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-family: ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  background: rgba(255, 190, 85, 0.16);
+  border: 1px solid rgba(255, 190, 85, 0.5);
+  color: #ffd780;
+}
+.bh-turn.your {
+  background: rgba(92, 238, 247, 0.16);
+  border-color: rgba(92, 238, 247, 0.65);
+  color: #7ef7ff;
+  box-shadow: 0 0 12px rgba(92, 238, 247, 0.25);
+}
+.battle-stage-wrap {
+  position: relative;
+  width: 100%;
+  background: #070b10;
+  line-height: 0;
+}
+#battle-canvas {
+  width: 100%;
+  height: auto;
+  max-height: 360px;
+  display: block;
+  object-fit: cover;
+}
+.battle-log {
+  padding: 7px 14px;
+  background: #091018;
+  border-top: 1px solid rgba(92, 238, 247, 0.18);
+  border-bottom: 1px solid rgba(92, 238, 247, 0.18);
+  font-family: ui-monospace, monospace;
+  font-size: 11.5px;
+  color: #c9eef7;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+.battle-controls {
+  padding: 10px 14px 12px;
+  background: #0f1720;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.bc-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+.bc-group {
+  background: rgba(18, 28, 38, 0.92);
+  border: 1px solid rgba(110, 152, 180, 0.24);
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+.bc-hdr {
+  font-family: ui-monospace, monospace;
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  color: #75dce8;
+  margin-bottom: 6px;
+  font-weight: 700;
+}
+.bc-drops {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 6px;
+  margin-bottom: 7px;
+}
+.bc-sel {
+  width: 100%;
+  background: #0a1017;
+  color: #e6f2fa;
+  border: 1px solid rgba(92, 238, 247, 0.32);
+  border-radius: 5px;
+  padding: 5px 6px;
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.bc-sel:focus {
+  outline: none;
+  border-color: #5ceef7;
+  box-shadow: 0 0 0 2px rgba(92, 238, 247, 0.18);
+}
+.bc-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bc-preview {
+  display: flex;
+  flex-direction: column;
+  font-size: 11px;
+  line-height: 1.3;
+  min-width: 0;
+}
+.bc-preview span {
+  font-size: 10.5px;
+  color: #93afc4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bc-tactical {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+}
+.pill-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  background: rgba(92, 238, 247, 0.16);
+  color: #7ef6ff;
+  border: 1px solid rgba(92, 238, 247, 0.42);
+}
+.book-excerpt {
+  background: rgba(8, 14, 20, 0.78);
+  border-left: 3px solid #5ceef7;
+  padding: 8px 10px;
+  border-radius: 4px;
+  font-style: italic;
+  font-size: 11.5px;
+  color: #c8e3f2;
+  margin-top: 6px;
+  line-height: 1.45;
+}
+.modal-bluffs .book-excerpt {
+  background: #f4f8fb;
+  color: #243746;
+  border-left-color: #2e8ca8;
+}
+
+@media (max-width: 720px) {
+  #battle-overlay { padding: 6px; }
+  .battle-frame { max-height: 97dvh; border-radius: 8px; }
+  .battle-hud-bars {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 7px 9px;
+  }
+  .bh-vs {
+    grid-column: 1 / -1;
+    order: -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0;
+  }
+  .bh-loc { margin-bottom: 0; font-size: 9px; }
+  .bh-name { font-size: 11px; }
+  .bh-row { font-size: 9.5px; gap: 4px; }
+  .bh-row strong { min-width: 42px; }
+  .battle-log { font-size: 10.5px; padding: 6px 9px; }
+  .battle-controls { padding: 8px 9px 10px; }
+  .bc-grid { grid-template-columns: 1fr; gap: 7px; margin-bottom: 7px; }
+  .bc-drops { grid-template-columns: 1fr; gap: 5px; }
+  .bc-action-row { flex-direction: column; align-items: stretch; gap: 6px; }
+  .bc-preview span { white-space: normal; }
+  .bc-tactical .btn { flex: 1 1 44%; font-size: 10.5px; padding: 6px 8px; }
 }

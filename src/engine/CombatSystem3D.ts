@@ -276,7 +276,113 @@ export class CombatSystem3D {
     ent.provoked = true;
   }
 
-  /** Smart auto-target finder for mobile FIRE button & keyboard [J] */
+  /** Nearest roaming hostile within range for intentional [E] / DUEL challenges */
+  findNearestDuelEnemy(px: number, py: number, maxRange = 3.2): { id: string; def: EnemySpawnDef; x: number; y: number; dist: number } | null {
+    let best: { id: string; def: EnemySpawnDef; x: number; y: number; dist: number } | null = null;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const d = Math.hypot(e.x - px, e.y - py);
+      if (d <= maxRange && (!best || d < best.dist)) {
+        best = { id: e.def.id, def: e.def, x: e.x, y: e.y, dist: d };
+      }
+    }
+    return best;
+  }
+
+  /** Marks an overworld hostile defeated after winning a Turn-Based Battle (90s calm respawn) */
+  markEnemyDefeated(id: string): EnemySpawnDef | null {
+    const e = this.enemies.find(item => item.def.id === id);
+    if (!e) return null;
+    e.alive = false;
+    e.group.visible = false;
+    e.respawnTimer = 90;
+    this.spawnSparks(e.x, e.y, e.z + 0.55, '#ff683b', 16);
+    this.spawnSparks(e.x, e.y, e.z + 0.55, '#5ceef7', 10);
+    return e.def;
+  }
+
+  /** Selects an enemy for the low-frequency danger-zone encounter randomizer */
+  getAmbushCandidate(px: number, py: number, playerWanted: boolean): EnemySpawnDef | null {
+    // Prefer an actual patrolling enemy nearby first
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const hostileNow = !e.def.lawEnforcement || playerWanted || e.provoked;
+      if (!hostileNow) continue;
+      if (Math.hypot(e.x - px, e.y - py) <= 6.8) {
+        return e.def;
+      }
+    }
+    // Danger-zone ambush templates (only Quarry, South Alley, or Coastal Viaduct)
+    const inViaduct = px >= 20 && px <= 50;
+    const inQuarry = px >= 12 && px <= 20 && py >= 10 && py <= 16;
+    const inSouthAlley = px >= 8 && px <= 16 && py >= 12 && py <= 17;
+    if (inViaduct) {
+      return {
+        id: 'ambush_viaduct',
+        kind: 'pursuit_interceptor',
+        name: playerWanted ? 'Directorate Pursuit Interceptor' : 'Highway Drift Raider',
+        x: px,
+        y: py,
+        patrolMinX: px - 4,
+        patrolMaxX: px + 4,
+        patrolMinY: py - 2,
+        patrolMaxY: py + 2,
+        maxHp: 118,
+        maxShield: 55,
+        damage: 16,
+        speed: 4.5,
+        aggroRange: 8,
+        rewardCr: 120,
+        factionOnKill: 'dock_union',
+        repOnKill: 6
+      };
+    }
+    if (inQuarry) {
+      return {
+        id: 'ambush_quarry',
+        kind: 'scrap_raider',
+        name: 'Quarry Claim-Jumper',
+        x: px,
+        y: py,
+        patrolMinX: px - 3,
+        patrolMaxX: px + 3,
+        patrolMinY: py - 2,
+        patrolMaxY: py + 2,
+        maxHp: 88,
+        maxShield: 22,
+        damage: 12,
+        speed: 3.1,
+        aggroRange: 6,
+        rewardCr: 80,
+        factionOnKill: 'dock_union',
+        repOnKill: 5
+      };
+    }
+    if (inSouthAlley || playerWanted) {
+      return {
+        id: 'ambush_alley',
+        kind: playerWanted ? 'directorate_drone' : 'syndicate_enforcer',
+        name: playerWanted ? 'Directorate Recon Drone' : 'Stacks Enforcer Scout',
+        x: px,
+        y: py,
+        patrolMinX: px - 3,
+        patrolMaxX: px + 3,
+        patrolMinY: py - 2,
+        patrolMaxY: py + 2,
+        maxHp: playerWanted ? 84 : 96,
+        maxShield: playerWanted ? 48 : 30,
+        damage: 13,
+        speed: 3.5,
+        aggroRange: 7,
+        rewardCr: 95,
+        factionOnKill: playerWanted ? 'stacks_syndicate' : 'dock_union',
+        repOnKill: 5
+      };
+    }
+    return null;
+  }
+
+  /** Smart auto-target finder */
   findBestTarget(px: number, py: number, maxRange: number): { x: number; y: number; name: string; dist: number } | null {
     let best: { x: number; y: number; name: string; dist: number } | null = null;
     for (const e of this.enemies) {
@@ -384,38 +490,11 @@ export class CombatSystem3D {
     }
   }
 
-  private fireEnemyShot(e: ActiveEnemy, tx: number, ty: number): void {
-    const dx = tx - e.x;
-    const dy = ty - e.y;
-    const d = Math.hypot(dx, dy) || 1;
-    const nx = dx / d;
-    const ny = dy / d;
-    const spd = e.def.kind === 'pursuit_interceptor' ? 14.5 : 10.5;
-    const mesh = new THREE.Mesh(this.boltGeo, this.matEnemyBolt);
-    const wp = g2w(e.x + nx * 0.45, e.y + ny * 0.45, e.z);
-    mesh.position.set(wp.x, wp.y + 0.9, wp.z);
-    mesh.rotation.y = Math.atan2(nx, ny);
-    this.root.add(mesh);
-
-    this.projectiles.push({
-      mesh,
-      fromPlayer: false,
-      x: e.x + nx * 0.45,
-      y: e.y + ny * 0.45,
-      z: e.z,
-      vx: nx * spd,
-      vy: ny * spd,
-      damage: e.def.damage,
-      life: 1.15,
-      hitRadius: 0.62
-    });
-  }
-
   update(p: CombatUpdateParams): void {
-    const { dt, t, playerX, playerY, playerZ, playerInvuln, playerWanted, paused, onPlayerHit, onEnemyKilled } = p;
+    const { dt, t, playerX, playerY, playerZ, playerInvuln, paused, onPlayerHit, onEnemyKilled } = p;
     if (paused) return;
 
-    // 1. Update Enemies (Patrol, Pursuit AI, EMP Stun, Firing & Respawn)
+    // 1. Update Roaming Overworld Patrols (no stray street gunfire — combat launches 1-on-1 Turn-Based Arena!)
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (!e.alive) {
@@ -458,46 +537,12 @@ export class CombatSystem3D {
         e.stunHalo.scale.setScalar(0.92 + Math.sin(t * 18) * 0.14);
       } else {
         e.stunHalo.visible = false;
-        const hostileNow = !e.def.lawEnforcement || playerWanted || e.provoked;
-        const aggro = hostileNow && dist <= e.def.aggroRange && Math.abs(playerZ - e.z) < 1.2;
-
-        if (aggro) {
-          const dx = playerX - e.x;
-          const dy = playerY - e.y;
-          const len = Math.hypot(dx, dy) || 1;
-          const nx = dx / len;
-          const ny = dy / len;
-          e.yaw = Math.atan2(nx, ny);
-
-          const idealDist = e.def.kind === 'pursuit_interceptor' ? 4.4 : 3.2;
-          let mx = 0;
-          let my = 0;
-          if (len > idealDist + 0.5) {
-            mx = nx;
-            my = ny;
-          } else if (len < idealDist - 0.8) {
-            mx = -nx * 0.6;
-            my = -ny * 0.6;
-          } else {
-            // Tactical strafe
-            mx = -ny * e.strafeSign * 0.65;
-            my = nx * e.strafeSign * 0.65;
-          }
-
-          const nxPos = Math.max(e.def.patrolMinX - 4, Math.min(e.def.patrolMaxX + 4, e.x + mx * e.def.speed * dt));
-          const nyPos = Math.max(e.def.patrolMinY - 1.5, Math.min(e.def.patrolMaxY + 1.5, e.y + my * e.def.speed * dt));
-          e.x = nxPos;
-          e.y = nyPos;
-
-          e.fireCooldown -= dt;
-          if (e.fireCooldown <= 0 && dist < e.def.aggroRange + 1.5) {
-            this.fireEnemyShot(e, playerX, playerY);
-            e.fireCooldown = e.def.kind === 'pursuit_interceptor' ? 0.95 : 1.25;
-            if (Math.random() < 0.35) e.strafeSign = e.strafeSign === 1 ? -1 : 1;
-          }
+        if (dist < 3.4) {
+          // Notice the player and square up for an optional [E] Duel without shooting
+          e.yaw = Math.atan2(playerX - e.x, playerY - e.y);
         } else {
-          // Patrol along designated turf / viaduct lane
-          e.x += e.patrolDir * e.def.speed * 0.45 * dt;
+          // Calm patrol along designated turf / viaduct lane
+          e.x += e.patrolDir * e.def.speed * 0.42 * dt;
           if (e.x >= e.def.patrolMaxX) e.patrolDir = -1;
           if (e.x <= e.def.patrolMinX) e.patrolDir = 1;
           e.yaw = e.patrolDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
@@ -519,7 +564,7 @@ export class CombatSystem3D {
       }
     }
 
-    // 2. Update Projectiles & Hit Detection
+    // 2. Update any lingering Projectiles & Hit Detection
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
       pr.life -= dt;

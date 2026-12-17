@@ -38,6 +38,10 @@ export interface SaveDataV1 {
   ownedWeapons?: string[];
   activeWeaponId?: string;
   bountiesCleared?: number;
+  learnedMoves?: string[];
+  ownedBooks?: string[];
+  readBooks?: string[];
+  blueprints?: string[];
 }
 
 export interface SlotSummary {

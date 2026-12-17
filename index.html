@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Stella Beach &amp; Vespera Beach — Milestone 3.5 (Street &amp; Vehicular Combat)</title>
+  <title>Stella Beach &amp; Vespera Beach — Milestone 3.5 (Turn-Based Combat, Workshop, Dojo &amp; Bookstores)</title>
   <link rel="stylesheet" href="/src/styles.css" />
 </head>
 <body>
@@ -43,13 +43,12 @@
     <div class="btn-row">
       <button class="btn amber" id="btn-save-ui">Save / Load &amp; Travel</button>
       <button class="btn cyan" id="btn-factions">Factions &amp; Intel</button>
+      <button class="btn amber" id="btn-manuals">Manuals &amp; Gear [B]</button>
+      <button class="btn combat-btn" id="btn-duel">Duel Nearby [J]</button>
       <button class="btn cyan" id="btn-vespera-jump">Jump: Vespera Spaceport</button>
       <button class="btn amber" id="btn-board-shuttle" style="display:none;">Board Nomad Shuttle</button>
       <button class="btn" id="btn-mount">Mount / Enter [F]</button>
       <button class="btn" id="btn-cycle-veh">Swap Ride [V]</button>
-      <button class="btn combat-btn" id="btn-fire">Fire [Click/J]</button>
-      <button class="btn cyan" id="btn-emp">EMP [X]</button>
-      <button class="btn" id="btn-dash">Dash [Shift]</button>
       <button class="btn active" id="btn-ink">Ink Lines [O]</button>
       <button class="btn active" id="btn-cutaway">Cutaway: ON</button>
       <button class="btn" id="btn-grid">Grid [G]</button>
@@ -82,16 +81,27 @@
       <div class="touch-cam-row">
         <button class="touch-mini" id="tbtn-rot-l" aria-label="Rotate Camera Left">⟲</button>
         <button class="touch-mini" id="tbtn-rot-r" aria-label="Rotate Camera Right">⟳</button>
-        <button class="touch-mini cyan" id="tbtn-emp" aria-label="EMP Pulse">EMP</button>
-        <button class="touch-mini" id="tbtn-dash" aria-label="Dodge Dash">DASH</button>
+        <button class="touch-mini cyan" id="tbtn-manuals" aria-label="Manuals and Gear">BOOKS</button>
         <button class="touch-mini amber" id="tbtn-save" aria-label="Save and Travel">MENU</button>
       </div>
       <div class="touch-action-row">
         <button class="touch-btn swap" id="tbtn-swap" style="display:none;">SWAP</button>
         <button class="touch-btn mount" id="tbtn-mount">RIDE</button>
-        <button class="touch-btn fire" id="tbtn-fire">FIRE</button>
+        <button class="touch-btn fire" id="tbtn-duel">DUEL</button>
         <button class="touch-btn use" id="tbtn-use">USE</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 1-on-1 Turn-Based Side-View Spectacle Combat Overlay -->
+  <div id="battle-overlay" aria-label="Turn-Based Battle Arena">
+    <div class="battle-frame">
+      <div id="battle-hud-bars" class="battle-hud-bars"></div>
+      <div class="battle-stage-wrap">
+        <canvas id="battle-canvas" width="920" height="360"></canvas>
+      </div>
+      <div id="battle-log" class="battle-log"></div>
+      <div id="battle-controls" class="battle-controls"></div>
     </div>
   </div>
 

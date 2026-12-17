@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CHUNK_SIZE, type GroundType } from '../schema/BlockChunk';
 import { getGroundAt, type CompiledChunk, type LoadedWorld } from './WorldLoader';
-import { ARTIFACTS, INTERIOR_DOORS, ORES, type InteriorId } from '../game/GameData';
+import { ARTIFACTS, BLUEPRINTS, INTERIOR_DOORS, ORES, type InteriorId } from '../game/GameData';
 import { createMaterialLibrary, type MaterialSet } from './MaterialLibrary';
 import {
   buildBluffsHoverCar,
@@ -103,6 +103,7 @@ export class ThreeScene {
   private conduitMats = new Map<string, THREE.MeshStandardMaterial>();
   private oreVisuals = new Map<string, THREE.Group>();
   private artifactVisuals = new Map<string, THREE.Group>();
+  private blueprintVisuals = new Map<string, THREE.Group>();
   private waypointMarker!: THREE.Group;
 
   private playerGroup = new THREE.Group();
@@ -854,6 +855,25 @@ export class ThreeScene {
       this.artifactVisuals.set(a.id, grp);
     }
 
+    // Collectible Holographic Weapon Blueprint Data-Pods (Milestone 3.5 Workshop!)
+    const bpMat = new THREE.MeshBasicMaterial({ color: '#c968ff' });
+    for (const bp of BLUEPRINTS) {
+      if (bp.x === undefined || bp.y === undefined) continue;
+      const wp = this.gridToWorld(bp.x, bp.y, bp.z ?? 0);
+      const grp = new THREE.Group();
+      const cube = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.44, 0.14), this.mats.cyan);
+      cube.position.y = 0.88;
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.035, 8, 20), bpMat);
+      halo.position.y = 0.88;
+      halo.rotation.x = Math.PI * 0.35;
+      const glow = createBloomSprite(this.mats.glowCyanTex, 1.8, 1.8, 0.62);
+      glow.position.y = 0.88;
+      grp.add(cube, halo, glow);
+      grp.position.copy(wp);
+      this.exteriorGroup.add(grp);
+      this.blueprintVisuals.set(bp.id, grp);
+    }
+
     // Waypoint Beacon
     this.waypointMarker = new THREE.Group();
     const cone = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.8, 4), this.mats.amber);
@@ -861,6 +881,19 @@ export class ThreeScene {
     this.waypointMarker.add(cone);
     this.waypointMarker.visible = false;
     this.exteriorGroup.add(this.waypointMarker);
+  }
+
+  /** Renders current 3D location and captures a crisp offscreen copy for Turn-Based Battle backdrop blur */
+  captureFrameCanvas(): HTMLCanvasElement {
+    this.renderer.render(this.scene, this.camera);
+    const off = document.createElement('canvas');
+    off.width = 480;
+    off.height = 270;
+    const octx = off.getContext('2d');
+    if (octx) {
+      octx.drawImage(this.renderer.domElement, 0, 0, off.width, off.height);
+    }
+    return off;
   }
 
   enterInterior(id: InteriorId): InteriorBlueprint {
@@ -968,6 +1001,7 @@ export class ThreeScene {
     checkpointOpen: boolean;
     circuits: { checkpoint: boolean; crane: boolean; relay: boolean };
     collectedArtifacts: Set<string>;
+    collectedBlueprints: Set<string>;
     equippedArtifacts: Set<string>;
     shuttleUpgrades: Set<string>;
     shuttleLightMode: 'warm' | 'cyan';
@@ -982,7 +1016,7 @@ export class ThreeScene {
     const {
       player, bestStreetVehicleId, bestPadShipId, onStairs, interactPulse,
       mountAnim, parkedVehicle, checkpointOpen, circuits, collectedArtifacts,
-      equippedArtifacts, shuttleUpgrades, shuttleLightMode, activeInteriorId,
+      collectedBlueprints, equippedArtifacts, shuttleUpgrades, shuttleLightMode, activeInteriorId,
       activeTargetPos, solvedPanels, liftLevel, salvagePos, dt, t
     } = params;
 
@@ -1230,6 +1264,14 @@ export class ThreeScene {
       const chunkLoaded = this.mountedChunks.has(`${Math.floor(a.x / CHUNK_SIZE)},${Math.floor(a.y / CHUNK_SIZE)}`);
       grp.visible = chunkLoaded && (!a.requiresCircuit || circuits[a.requiresCircuit]) && !collectedArtifacts.has(a.id);
       if (grp.visible) { grp.rotation.y = t * 1.8; grp.position.y = a.z * FLOOR_H + Math.sin(t * 3.5) * 0.12; }
+    }
+    for (const bp of BLUEPRINTS) {
+      if (bp.x === undefined || bp.y === undefined) continue;
+      const grp = this.blueprintVisuals.get(bp.id);
+      if (!grp) continue;
+      const chunkLoaded = this.mountedChunks.has(`${Math.floor(bp.x / CHUNK_SIZE)},${Math.floor(bp.y / CHUNK_SIZE)}`);
+      grp.visible = chunkLoaded && !collectedBlueprints.has(bp.id);
+      if (grp.visible) { grp.rotation.y = -t * 2.1; grp.position.y = (bp.z ?? 0) * FLOOR_H + Math.sin(t * 4.0 + bp.x) * 0.14; }
     }
 
     if (activeTargetPos) {

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Stella Beach &amp; Vespera Beach — Milestone 1.5 (Animated Courier &amp; Vehicle Mounts)</title>
   <link rel="stylesheet" href="/src/styles.css" />
 </head>
@@ -10,10 +10,10 @@
   <div id="viewport"></div>
 
   <div class="hud-top">
-    <div class="panel">
+    <div class="panel panel-stats">
       <div class="stat"><span class="stat-lbl">City</span><span id="hud-city" class="stat-val cyan">STELLA BEACH</span></div>
       <div class="div"></div>
-      <div class="stat"><span class="stat-lbl">District Chunk</span><span id="hud-district" class="stat-val">Tidewater Docks (0,1)</span></div>
+      <div class="stat"><span class="stat-lbl">District</span><span id="hud-district" class="stat-val">Tidewater Docks (0,1)</span></div>
       <div class="div"></div>
       <div class="stat"><span class="stat-lbl">Tier</span><span id="hud-tier" class="stat-val">Z=0</span></div>
       <div class="div"></div>
@@ -21,16 +21,17 @@
       <div class="div"></div>
       <div class="stat"><span class="stat-lbl">Cargo</span><span id="hud-cargo" class="stat-val">0/6</span></div>
     </div>
-    <div class="panel">
+    <div class="panel panel-telemetry">
       <div class="stat"><span class="stat-lbl" id="hud-stream">6/16 CHUNKS · 0 CALLS</span><span id="hud-vehicle" class="stat-val">GARAGE: Rust-Runner Bike</span></div>
     </div>
+    <button class="btn cyan mobile-menu-btn" id="btn-mobile-menu" aria-label="Toggle Menu">☰ Menu</button>
   </div>
 
   <div id="hud-job" class="hud-job"></div>
   <div id="toasts"></div>
   <div id="interact-prompt"></div>
 
-  <div class="hud-bottom">
+  <div class="hud-bottom" id="hud-bottom">
     <div class="btn-row">
       <button class="btn amber" id="btn-save-ui">Save / Load &amp; Travel</button>
       <button class="btn cyan" id="btn-vespera-jump">Jump: Vespera Spaceport</button>
@@ -39,6 +40,7 @@
       <button class="btn active" id="btn-ink">Ink Lines [O]</button>
       <button class="btn active" id="btn-cutaway">Cutaway: ON</button>
       <button class="btn" id="btn-grid">Grid [G]</button>
+      <button class="btn" id="btn-touch-toggle">Touch Stick</button>
       <button class="btn" data-mood="day">Day</button>
       <button class="btn active" data-mood="dusk">Dusk</button>
       <button class="btn" data-mood="rain">Night Rain</button>
@@ -49,6 +51,31 @@
     <div class="map-wrap">
       <div class="map-hdr"><span>LIVE CHUNK STREAMER</span><span>CYAN=HERO · GOLD=PROC</span></div>
       <canvas id="stream-map" width="236" height="68"></canvas>
+    </div>
+  </div>
+
+  <!-- Mobile / Touch Virtual Directional Stick & Action Cluster -->
+  <div id="touch-controls" aria-label="Touch Controls">
+    <div id="touch-joy" class="joy-base" role="application" aria-label="Directional Stick">
+      <div class="joy-ring"></div>
+      <span class="joy-tick joy-n">▲</span>
+      <span class="joy-tick joy-e">▶</span>
+      <span class="joy-tick joy-s">▼</span>
+      <span class="joy-tick joy-w">◀</span>
+      <div id="touch-knob" class="joy-knob"></div>
+    </div>
+
+    <div class="touch-right">
+      <div class="touch-cam-row">
+        <button class="touch-mini" id="tbtn-rot-l" aria-label="Rotate Camera Left">⟲</button>
+        <button class="touch-mini" id="tbtn-rot-r" aria-label="Rotate Camera Right">⟳</button>
+        <button class="touch-mini amber" id="tbtn-save" aria-label="Save and Travel">MENU</button>
+      </div>
+      <div class="touch-action-row">
+        <button class="touch-btn swap" id="tbtn-swap" style="display:none;">SWAP</button>
+        <button class="touch-btn mount" id="tbtn-mount">RIDE</button>
+        <button class="touch-btn use" id="tbtn-use">USE</button>
+      </div>
     </div>
   </div>
 

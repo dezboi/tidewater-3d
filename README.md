@@ -22,6 +22,12 @@ Explore multi-tiered interconnected 8×8 diorama blocks spanning weathered cyber
 | `O` | Toggle graphic-novel ink outlines |
 | `G` | Toggle 8×8 chunk grid overlay |
 
+### Mobile & Touch Controls
+- **Virtual Directional Thumbstick (bottom-left):** Auto-enabled on phones/touchscreens (or toggled anytime via **Touch Stick**). Moves smoothly along the isometric grid with soft cardinal assist for stairs and narrow catwalks.
+- **Right-Hand Action Cluster:** `USE` / `MINE` / `FLIP` (or tap the interact banner), `RIDE` / `CAR` / `EXIT`, `SWAP` (when owning multiple street rides), plus quick `⟲` / `⟳` 90° camera buttons and `MENU`.
+- **Direct Touch Camera:** 1-finger drag on the map to orbit; 2-finger pinch to zoom.
+- **Compact Phone HUD:** Top-right `☰ Menu` opens lighting moods, Chunk Grid, Cutaway, and the Live Chunk Streamer minimap without cluttering the viewport.
+
 ## Local Development
 
 ```bash

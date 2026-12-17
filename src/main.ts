@@ -578,6 +578,28 @@ function updateHUD(): void {
   const promptEl = document.getElementById('interact-prompt')!;
   if (nearest) { promptEl.textContent = nearest.label; promptEl.style.display = 'block'; }
   else promptEl.style.display = 'none';
+
+  // Sync mobile/touch action buttons
+  const tUse = document.getElementById('tbtn-use');
+  if (tUse) {
+    tUse.classList.toggle('ready', !!nearest);
+    tUse.textContent = nearest
+      ? (nearest.kind === 'ore' ? 'MINE' : nearest.kind === 'switch' ? 'FLIP' : nearest.kind === 'artifact' ? 'GET' : 'USE')
+      : 'USE';
+  }
+  const tMount = document.getElementById('tbtn-mount');
+  if (tMount) {
+    tMount.classList.toggle('active', state.player.mounted);
+    tMount.textContent = mountAnim
+      ? '…'
+      : state.player.mounted
+        ? 'EXIT'
+        : sv?.id === 'hover_car' ? 'CAR' : 'RIDE';
+  }
+  const tSwap = document.getElementById('tbtn-swap');
+  if (tSwap) {
+    tSwap.style.display = ownedStreet.length > 1 ? 'flex' : 'none';
+  }
 }
 
 function toggleMount(): void {
@@ -633,14 +655,14 @@ function cycleStreetVehicle(): void {
   const v = VEHICLES.find(x => x.id === nextId)!;
   if (!state.player.mounted) {
     parkVehicleBesidePlayer();
-    toast(`Swapped parked ride to ${v.name} — press [F] to ${nextId === 'hover_car' ? 'enter' : 'mount'}!`);
+    toast(`Swapped parked ride to ${v.name} — tap RIDE or press [F] to ${nextId === 'hover_car' ? 'enter' : 'mount'}!`);
   } else {
     toast(`Switched active ride to ${v.name}!`);
   }
   updateHUD();
 }
 
-// --- Controls ---
+// --- Controls (Keyboard + Unified Pointer Orbit/Pinch + Virtual Directional Thumbstick) ---
 const keys = new Set<string>();
 window.addEventListener('keydown', e => {
   if (modalBackdrop.classList.contains('open')) { if (e.key === 'Escape') closeModal(); return; }
@@ -663,18 +685,157 @@ window.addEventListener('keydown', e => {
 });
 window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 
-let dragging = false, lastX = 0;
-scene3d.renderer.domElement.addEventListener('mousedown', e => { dragging = true; lastX = e.clientX; });
-window.addEventListener('mouseup', () => { dragging = false; });
-window.addEventListener('mousemove', e => {
-  if (!dragging) return;
-  const dx = e.clientX - lastX; lastX = e.clientX;
-  scene3d.camState.targetAzimuth -= dx * 0.007;
+// Unified Pointer Camera Orbit (1 finger / mouse drag) & Pinch-to-Zoom (2 fingers)
+const camPointers = new Map<number, { x: number; y: number }>();
+let lastPinchDist = 0;
+const canvasEl = scene3d.renderer.domElement;
+
+canvasEl.addEventListener('pointerdown', e => {
+  if (modalBackdrop.classList.contains('open')) return;
+  canvasEl.setPointerCapture(e.pointerId);
+  camPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (camPointers.size === 2) {
+    const pts = Array.from(camPointers.values());
+    lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  }
 });
-scene3d.renderer.domElement.addEventListener('wheel', e => {
+
+canvasEl.addEventListener('pointermove', e => {
+  const prev = camPointers.get(e.pointerId);
+  if (!prev) return;
+  const dx = e.clientX - prev.x;
+  prev.x = e.clientX;
+  prev.y = e.clientY;
+  if (camPointers.size === 1) {
+    scene3d.camState.targetAzimuth -= dx * 0.007;
+  } else if (camPointers.size === 2) {
+    const pts = Array.from(camPointers.values());
+    const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    if (lastPinchDist > 10 && dist > 10) {
+      scene3d.camState.zoom = Math.max(0.42, Math.min(2.1, scene3d.camState.zoom * (dist / lastPinchDist)));
+    }
+    lastPinchDist = dist;
+  }
+});
+
+const releaseCamPointer = (e: PointerEvent) => {
+  camPointers.delete(e.pointerId);
+  if (camPointers.size < 2) lastPinchDist = 0;
+};
+canvasEl.addEventListener('pointerup', releaseCamPointer);
+canvasEl.addEventListener('pointercancel', releaseCamPointer);
+
+canvasEl.addEventListener('wheel', e => {
   e.preventDefault();
   scene3d.camState.zoom = Math.max(0.42, Math.min(2.1, scene3d.camState.zoom * (e.deltaY < 0 ? 1.09 : 0.92)));
 }, { passive: false });
+
+// Virtual Directional Thumbstick (true multi-touch with pointer capture & isometric soft-notch!)
+let joyX = 0;
+let joyY = 0;
+let joyPointerId: number | null = null;
+const joyBase = document.getElementById('touch-joy')!;
+const joyKnob = document.getElementById('touch-knob')!;
+
+function updateJoystickFromClient(clientX: number, clientY: number): void {
+  const rect = joyBase.getBoundingClientRect();
+  const cx = rect.left + rect.width * 0.5;
+  const cy = rect.top + rect.height * 0.5;
+  const maxR = Math.max(24, rect.width * 0.35);
+  let dx = clientX - cx;
+  let dy = clientY - cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist > maxR) {
+    dx = (dx / dist) * maxR;
+    dy = (dy / dist) * maxR;
+  }
+  joyKnob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+
+  const normMag = Math.min(1, dist / maxR);
+  if (normMag < 0.14) {
+    joyX = 0;
+    joyY = 0;
+    return;
+  }
+  let nx = dx / maxR;
+  let ny = dy / maxR;
+  // Subtle ±11° cardinal assist so steering straight along isometric streets & stairs feels effortless!
+  const ang = Math.atan2(ny, nx);
+  const nearestCard = Math.round(ang / (Math.PI * 0.5)) * (Math.PI * 0.5);
+  if (Math.abs(ang - nearestCard) < 0.20) {
+    nx = Math.cos(nearestCard) * normMag;
+    ny = Math.sin(nearestCard) * normMag;
+  }
+  joyX = nx;
+  joyY = ny;
+}
+
+function resetJoystick(): void {
+  joyPointerId = null;
+  joyX = 0;
+  joyY = 0;
+  joyBase.classList.remove('active');
+  joyKnob.style.transform = 'translate3d(0, 0, 0)';
+}
+
+joyBase.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  e.stopPropagation();
+  if (joyPointerId !== null) return;
+  joyPointerId = e.pointerId;
+  joyBase.setPointerCapture(e.pointerId);
+  joyBase.classList.add('active');
+  updateJoystickFromClient(e.clientX, e.clientY);
+});
+
+joyBase.addEventListener('pointermove', e => {
+  if (e.pointerId !== joyPointerId) return;
+  e.preventDefault();
+  updateJoystickFromClient(e.clientX, e.clientY);
+});
+
+const endJoy = (e: PointerEvent) => {
+  if (e.pointerId !== joyPointerId) return;
+  resetJoystick();
+};
+joyBase.addEventListener('pointerup', endJoy);
+joyBase.addEventListener('pointercancel', endJoy);
+
+// Touch Control Visibility (auto-enabled on phones/touchscreens + manual toolbar toggle)
+const btnTouchToggle = document.getElementById('btn-touch-toggle')!;
+function setTouchControlsEnabled(enabled: boolean): void {
+  document.body.classList.toggle('touch-on', enabled);
+  btnTouchToggle.classList.toggle('active', enabled);
+}
+const autoTouch =
+  window.matchMedia('(pointer: coarse)').matches ||
+  'ontouchstart' in window ||
+  navigator.maxTouchPoints > 0 ||
+  window.innerWidth <= 900;
+setTouchControlsEnabled(autoTouch);
+window.addEventListener('touchstart', () => setTouchControlsEnabled(true), { once: true, passive: true });
+btnTouchToggle.onclick = () => setTouchControlsEnabled(!document.body.classList.contains('touch-on'));
+
+// Mobile Menu Drawer Toggle
+const hudBottom = document.getElementById('hud-bottom')!;
+const btnMobileMenu = document.getElementById('btn-mobile-menu')!;
+const closeDrawer = () => {
+  hudBottom.classList.remove('drawer-open');
+  btnMobileMenu.textContent = '☰ Menu';
+};
+btnMobileMenu.onclick = () => {
+  const open = hudBottom.classList.toggle('drawer-open');
+  btnMobileMenu.textContent = open ? '✕ Close' : '☰ Menu';
+};
+
+// Right-hand Touch Buttons + Tappable Interact Prompt
+document.getElementById('interact-prompt')!.onclick = () => triggerInteract();
+document.getElementById('tbtn-use')!.onclick = () => triggerInteract();
+document.getElementById('tbtn-mount')!.onclick = () => toggleMount();
+document.getElementById('tbtn-swap')!.onclick = () => cycleStreetVehicle();
+document.getElementById('tbtn-rot-l')!.onclick = () => { scene3d.camState.targetAzimuth -= Math.PI * 0.5; };
+document.getElementById('tbtn-rot-r')!.onclick = () => { scene3d.camState.targetAzimuth += Math.PI * 0.5; };
+document.getElementById('tbtn-save')!.onclick = () => { closeDrawer(); openSaveModal(); };
 
 document.querySelectorAll<HTMLButtonElement>('[data-mood]').forEach(btn => {
   btn.onclick = () => {
@@ -683,8 +844,8 @@ document.querySelectorAll<HTMLButtonElement>('[data-mood]').forEach(btn => {
     document.querySelectorAll('[data-mood]').forEach(b => b.classList.toggle('active', b === btn));
   };
 });
-document.getElementById('btn-save-ui')!.onclick = () => openSaveModal();
-document.getElementById('btn-vespera-jump')!.onclick = () => teleportTo(68.5, 3.5, 'Vespera Beach — Orbital Spaceport');
+document.getElementById('btn-save-ui')!.onclick = () => { closeDrawer(); openSaveModal(); };
+document.getElementById('btn-vespera-jump')!.onclick = () => { closeDrawer(); teleportTo(68.5, 3.5, 'Vespera Beach — Orbital Spaceport'); };
 document.getElementById('btn-ink')!.onclick = (e) => {
   const next = !scene3d.inkOutlinesEnabled;
   scene3d.setInkOutlinesVisible(next);
@@ -701,8 +862,8 @@ document.getElementById('btn-grid')!.onclick = (e) => {
   scene3d.setChunkGridVisible(state.chunkGridOn);
   (e.target as HTMLElement).classList.toggle('active', state.chunkGridOn);
 };
-document.getElementById('btn-mount')!.onclick = () => toggleMount();
-document.getElementById('btn-cycle-veh')!.onclick = () => cycleStreetVehicle();
+document.getElementById('btn-mount')!.onclick = () => { closeDrawer(); toggleMount(); };
+document.getElementById('btn-cycle-veh')!.onclick = () => { closeDrawer(); cycleStreetVehicle(); };
 document.getElementById('btn-rot-l')!.onclick = () => { scene3d.camState.targetAzimuth -= Math.PI * 0.5; };
 document.getElementById('btn-rot-r')!.onclick = () => { scene3d.camState.targetAzimuth += Math.PI * 0.5; };
 modalBackdrop.onclick = e => { if (e.target === modalBackdrop) closeModal(); };
@@ -713,7 +874,9 @@ if (existingAuto) {
   hydrateState(existingAuto);
   toast(`Resumed Auto-Save (${existingAuto.districtName}).`);
 } else {
-  toast('Welcome to Stella Beach! Walk with WASD, climb stairs, or press [F] to mount your parked Rust-Runner Bike!');
+  toast(autoTouch
+    ? 'Welcome to Stella Beach! Use the thumbstick to walk, drag to rotate camera, pinch to zoom, and tap RIDE to mount your bike!'
+    : 'Welcome to Stella Beach! Walk with WASD, climb stairs, or press [F] to mount your parked Rust-Runner Bike!');
 }
 updateHUD();
 
@@ -759,25 +922,30 @@ function tick(now: number): void {
   }
 
   let ix = 0, iy = 0;
+  let speedScale = 1;
   if (!modalBackdrop.classList.contains('open') && !mountAnim) {
     if (keys.has('w') || keys.has('arrowup')) iy -= 1;
     if (keys.has('s') || keys.has('arrowdown')) iy += 1;
     if (keys.has('a') || keys.has('arrowleft')) ix -= 1;
     if (keys.has('d') || keys.has('arrowright')) ix += 1;
+    if (ix === 0 && iy === 0 && (joyX !== 0 || joyY !== 0)) {
+      ix = joyX;
+      iy = joyY;
+      speedScale = Math.min(1, 0.35 + Math.hypot(joyX, joyY) * 0.65);
+    }
   }
 
   if (ix !== 0 || iy !== 0) {
     const l = Math.hypot(ix, iy); ix /= l; iy /= l;
     // Isometric grid-aligned movement: snap camera azimuth to nearest 90° isometric quadrant
-    // so W/S/A/D and Arrow keys move dead-straight along isometric streets, catwalks, and stairs!
-    // Default view (45°): W = Up-Right (-Y), S = Down-Left (+Y), D = Down-Right (+X), A = Up-Left (-X).
+    // so WASD, Arrow keys, and virtual thumbstick cardinals move dead-straight along streets & stairs!
     const snappedIsoAngle =
       Math.round((scene3d.camState.azimuth - Math.PI * 0.25) / (Math.PI * 0.5)) * (Math.PI * 0.5);
     const ca = Math.cos(snappedIsoAngle), sa = Math.sin(snappedIsoAngle);
     const wx = ix * ca + iy * sa;
     const wy = -ix * sa + iy * ca;
     const sv = state.player.mounted ? getBestStreetVehicle() : null;
-    const spd = sv ? sv.speed : 3.4;
+    const spd = (sv ? sv.speed : 3.4) * speedScale;
     const nx = state.player.x + wx * spd * dt;
     const ny = state.player.y + wy * spd * dt;
     const canCanal = !!sv?.canCrossCanal;

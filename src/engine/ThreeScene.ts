@@ -139,9 +139,10 @@ export class ThreeScene {
     this.scene.fog = new THREE.FogExp2('#111821', 0.0068);
 
     const aspect = initW / initH;
+    const effFrustum = aspect < 1 ? this.frustum / Math.max(0.62, Math.sqrt(aspect)) : this.frustum;
     this.camera = new THREE.OrthographicCamera(
-      -this.frustum * aspect * 0.5, this.frustum * aspect * 0.5,
-      this.frustum * 0.5, -this.frustum * 0.5,
+      -effFrustum * aspect * 0.5, effFrustum * aspect * 0.5,
+      effFrustum * 0.5, -effFrustum * 0.5,
       -90, 200
     );
 
@@ -200,10 +201,11 @@ export class ThreeScene {
     const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1280);
     const h = Math.max(1, this.container.clientHeight || window.innerHeight || 720);
     const a = w / h;
-    this.camera.left = -this.frustum * a * 0.5;
-    this.camera.right = this.frustum * a * 0.5;
-    this.camera.top = this.frustum * 0.5;
-    this.camera.bottom = -this.frustum * 0.5;
+    const effFrustum = a < 1 ? this.frustum / Math.max(0.62, Math.sqrt(a)) : this.frustum;
+    this.camera.left = -effFrustum * a * 0.5;
+    this.camera.right = effFrustum * a * 0.5;
+    this.camera.top = effFrustum * 0.5;
+    this.camera.bottom = -effFrustum * 0.5;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   }

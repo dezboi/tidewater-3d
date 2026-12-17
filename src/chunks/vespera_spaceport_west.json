@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "vespera_spaceport_west",
+  "name": "Vespera Spaceport Concourse",
+  "city": "Vespera Beach",
+  "bx": 8,
+  "by": 0,
+  "theme": "spaceport",
+  "defaultGround": "plaza_bluffs",
+  "groundOverrides": [
+    { "x": 0, "y": 3, "w": 8, "h": 2, "type": "road_bluffs" },
+    { "x": 3, "y": 5, "w": 2, "h": 3, "type": "road_bluffs" },
+    { "x": 6, "y": 1, "w": 2, "h": 6, "type": "pad" }
+  ],
+  "structures": [
+    { "x": 1, "y": 1, "z": 0, "style": "spaceport_tower", "sign": "SPACEPORT", "door": true },
+    { "x": 2, "y": 1, "z": 0, "style": "bluffs_glass" },
+    { "x": 1, "y": 1, "z": 1, "style": "spaceport_tower" },
+    { "x": 2, "y": 1, "z": 1, "style": "bluffs_glass" },
+    { "x": 1, "y": 1, "z": 2, "style": "spaceport_tower", "roofProp": "radar" },
+    { "x": 1, "y": 6, "z": 0, "style": "container_slate", "garage": true },
+    { "x": 1, "y": 6, "z": 1, "style": "bluffs_white", "roofProp": "solar" }
+  ],
+  "platforms": [
+    { "x": 0, "y": 2, "z": 1, "style": "glass" },
+    { "x": 1, "y": 2, "z": 1, "style": "glass" },
+    { "x": 2, "y": 2, "z": 1, "style": "glass" },
+    { "x": 3, "y": 2, "z": 1, "style": "glass" },
+    { "x": 4, "y": 2, "z": 1, "style": "glass" },
+    { "x": 5, "y": 2, "z": 1, "style": "glass" }
+  ],
+  "stairs": [
+    { "x": 4, "y": 3, "z": 0, "dir": "N", "style": "glass" }
+  ],
+  "terminals": [
+    { "id": "term_vespera_spaceport", "name": "Vespera Orbital Hangar & Ship Bay", "x": 5, "y": 2, "z": 0, "kind": "hangar", "theme": "bluffs" },
+    { "id": "term_spaceport_tower", "name": "Flight Control Deck Terminal", "x": 5, "y": 2, "z": 1, "kind": "relay", "theme": "bluffs" }
+  ],
+  "props": [
+    { "type": "fuel_tank", "x": 2.4, "y": 6.4, "z": 0 },
+    { "type": "fuel_tank", "x": 5.6, "y": 6.4, "z": 0 },
+    { "type": "lamp", "x": 5.4, "y": 1.4, "z": 0, "theme": "bluffs" },
+    { "type": "lamp", "x": 5.4, "y": 5.4, "z": 0, "theme": "bluffs" }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "basalt_quarry",
+  "name": "Basalt Quarry & Causeway Gate",
+  "city": "Stella Beach",
+  "bx": 2,
+  "by": 1,
+  "theme": "industrial",
+  "defaultGround": "quarry",
+  "groundOverrides": [
+    { "x": 0, "y": 2, "w": 8, "h": 2, "type": "road" },
+    { "x": 1, "y": 4, "w": 3, "h": 3, "type": "pad" }
+  ],
+  "structures": [
+    { "x": 5, "y": 4, "z": 0, "style": "basalt" },
+    { "x": 6, "y": 4, "z": 0, "style": "basalt" },
+    { "x": 7, "y": 4, "z": 0, "style": "basalt" },
+    { "x": 6, "y": 5, "z": 0, "style": "basalt" },
+    { "x": 7, "y": 5, "z": 0, "style": "basalt" },
+    { "x": 6, "y": 6, "z": 0, "style": "basalt" },
+    { "x": 7, "y": 6, "z": 0, "style": "basalt" },
+    { "x": 1, "y": 0, "z": 0, "style": "utility", "roofProp": "ac" }
+  ],
+  "platforms": [
+    { "x": 6, "y": 4, "z": 1, "style": "basalt_top" },
+    { "x": 6, "y": 5, "z": 1, "style": "basalt_top" },
+    { "x": 6, "y": 6, "z": 1, "style": "basalt_top" }
+  ],
+  "stairs": [
+    { "x": 5, "y": 6, "z": 0, "dir": "E", "style": "metal" }
+  ],
+  "terminals": [
+    { "id": "term_quarry", "name": "Stella Quarry Crusher Console", "x": 2, "y": 1, "z": 0, "kind": "market", "theme": "slums", "loreId": "lore_quarry" }
+  ],
+  "oreNodes": [
+    { "id": "ore_1", "oreId": "ferrite", "x": 4, "y": 6, "z": 0, "maxCharges": 3 },
+    { "id": "ore_2", "oreId": "ferrite", "x": 4, "y": 7, "z": 0, "maxCharges": 3 },
+    { "id": "ore_3", "oreId": "cobalt",  "x": 5, "y": 1, "z": 0, "maxCharges": 3 },
+    { "id": "ore_4", "oreId": "cobalt",  "x": 6, "y": 4, "z": 1, "maxCharges": 3 },
+    { "id": "ore_5", "oreId": "cryo",    "x": 6, "y": 6, "z": 1, "maxCharges": 2 }
+  ],
+  "props": [
+    { "type": "arch_sign", "x": 7.2, "y": 3.0, "z": 0, "label": "TO VESPERA BEACH" },
+    { "type": "crates", "x": 0.5, "y": 5.3, "z": 0 },
+    { "type": "barrels", "x": 4.4, "y": 4.5, "z": 0 },
+    { "type": "lamp", "x": 2.5, "y": 1.4, "z": 0, "theme": "slums" },
+    { "type": "lamp", "x": 6.4, "y": 1.4, "z": 0, "theme": "slums" }
+  ]
+}

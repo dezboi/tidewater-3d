@@ -1,0 +1,198 @@
+{
+  "schemaVersion": 1,
+  "id": "tidewater_docks",
+  "name": "Tidewater Docks",
+  "bx": 0,
+  "by": 1,
+  "theme": "slums",
+  "defaultGround": "concrete",
+  "groundOverrides": [
+    {
+      "x": 0,
+      "y": 5,
+      "w": 5,
+      "h": 3,
+      "type": "water"
+    },
+    {
+      "x": 0,
+      "y": 4,
+      "w": 6,
+      "h": 1,
+      "type": "dock"
+    },
+    {
+      "x": 5,
+      "y": 5,
+      "w": 1,
+      "h": 3,
+      "type": "dock"
+    },
+    {
+      "x": 3,
+      "y": 2,
+      "w": 5,
+      "h": 2,
+      "type": "road"
+    }
+  ],
+  "structures": [
+    {
+      "x": 1,
+      "y": 0,
+      "z": 0,
+      "style": "container_teal",
+      "door": true
+    },
+    {
+      "x": 2,
+      "y": 0,
+      "z": 0,
+      "style": "container_rust",
+      "sign": "TIDEWATER",
+      "garage": true
+    },
+    {
+      "x": 1,
+      "y": 0,
+      "z": 1,
+      "style": "container_rust",
+      "roofProp": "ac"
+    },
+    {
+      "x": 6,
+      "y": 0,
+      "z": 0,
+      "style": "container_slate",
+      "ac": true
+    },
+    {
+      "x": 6,
+      "y": 0,
+      "z": 1,
+      "style": "container_teal",
+      "roofProp": "antenna"
+    }
+  ],
+  "platforms": [
+    {
+      "x": 2,
+      "y": 0,
+      "z": 1,
+      "style": "roof"
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "z": 1,
+      "style": "metal"
+    },
+    {
+      "x": 4,
+      "y": 0,
+      "z": 1,
+      "style": "metal"
+    },
+    {
+      "x": 5,
+      "y": 0,
+      "z": 1,
+      "style": "metal"
+    }
+  ],
+  "stairs": [
+    {
+      "x": 4,
+      "y": 1,
+      "z": 0,
+      "dir": "N",
+      "style": "metal"
+    }
+  ],
+  "terminals": [
+    {
+      "id": "term_tidewater",
+      "name": "Tidewater Garage & Dock Console",
+      "x": 3,
+      "y": 1,
+      "z": 0,
+      "kind": "garage",
+      "theme": "slums",
+      "loreId": "lore_tide"
+    }
+  ],
+  "switches": [
+    {
+      "id": "sw_crane",
+      "name": "Tidewater Crane Power Lever",
+      "circuit": "crane",
+      "x": 3,
+      "y": 0,
+      "z": 1,
+      "hint": "Energizes the harbor crane to uncover a hidden relic below."
+    }
+  ],
+  "conduits": [
+    {
+      "switchId": "sw_crane",
+      "points": [
+        [
+          3,
+          0,
+          1.1
+        ],
+        [
+          2,
+          0,
+          1.1
+        ],
+        [
+          2,
+          2,
+          0.35
+        ]
+      ]
+    }
+  ],
+  "props": [
+    {
+      "type": "tugboat",
+      "x": 2.2,
+      "y": 6.1,
+      "z": -0.25
+    },
+    {
+      "type": "crane",
+      "x": 3.3,
+      "y": 3.8,
+      "z": 0
+    },
+    {
+      "type": "crates",
+      "x": 0.5,
+      "y": 2.5,
+      "z": 0
+    },
+    {
+      "type": "barrels",
+      "x": 5.3,
+      "y": 4.2,
+      "z": 0
+    },
+    {
+      "type": "lamp",
+      "x": 0.6,
+      "y": 3.6,
+      "z": 0,
+      "theme": "slums"
+    },
+    {
+      "type": "lamp",
+      "x": 5.6,
+      "y": 1.6,
+      "z": 0,
+      "theme": "slums"
+    }
+  ],
+  "city": "Stella Beach"
+}

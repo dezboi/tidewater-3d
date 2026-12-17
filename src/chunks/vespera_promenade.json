@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "id": "vespera_promenade",
+  "name": "Vespera Promenade",
+  "city": "Vespera Beach",
+  "bx": 7,
+  "by": 0,
+  "theme": "bluffs",
+  "defaultGround": "plaza_bluffs",
+  "groundOverrides": [
+    { "x": 3, "y": 3, "w": 2, "h": 5, "type": "road_bluffs" },
+    { "x": 3, "y": 3, "w": 5, "h": 2, "type": "road_bluffs" },
+    { "x": 5, "y": 3, "w": 1, "h": 2, "type": "crosswalk_bluffs" }
+  ],
+  "structures": [
+    { "x": 1, "y": 1, "z": 0, "style": "bluffs_white", "sign": "EXCHANGE", "door": true },
+    { "x": 2, "y": 1, "z": 0, "style": "bluffs_glass" },
+    { "x": 1, "y": 1, "z": 1, "style": "bluffs_glass", "roofProp": "solar" },
+    { "x": 2, "y": 1, "z": 1, "style": "bluffs_white", "roofProp": "garden" },
+    { "x": 1, "y": 1, "z": 2, "style": "bluffs_white", "roofProp": "helipad" },
+    { "x": 1, "y": 6, "z": 0, "style": "bluffs_white", "door": true, "awning": true },
+    { "x": 1, "y": 6, "z": 1, "style": "bluffs_glass", "roofProp": "garden" }
+  ],
+  "platforms": [
+    { "x": 2, "y": 2, "z": 1, "style": "glass" },
+    { "x": 3, "y": 2, "z": 1, "style": "glass" },
+    { "x": 4, "y": 2, "z": 1, "style": "glass" },
+    { "x": 5, "y": 2, "z": 1, "style": "glass" },
+    { "x": 6, "y": 2, "z": 1, "style": "glass" },
+    { "x": 7, "y": 2, "z": 1, "style": "glass" }
+  ],
+  "stairs": [
+    { "x": 2, "y": 3, "z": 0, "dir": "N", "style": "glass" }
+  ],
+  "terminals": [
+    { "id": "term_vespera_exchange", "name": "Vespera Grand Ore & Relic Exchange", "x": 2, "y": 2, "z": 0, "kind": "spaceport_exchange", "theme": "bluffs" }
+  ],
+  "props": [
+    { "type": "fountain", "x": 6.2, "y": 6.2, "z": 0 },
+    { "type": "palm", "x": 5.6, "y": 5.6, "z": 0 },
+    { "type": "tree", "x": 2.4, "y": 6.4, "z": 0 },
+    { "type": "hover_car_npc", "x": 4.2, "y": 5.5, "z": 0 },
+    { "type": "lamp", "x": 2.5, "y": 2.5, "z": 0, "theme": "bluffs" },
+    { "type": "lamp", "x": 6.5, "y": 2.5, "z": 0, "theme": "bluffs" }
+  ]
+}

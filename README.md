@@ -1,0 +1,43 @@
+# Tidewater 3D — Stella Beach & Vespera Beach
+
+An isometric science-fiction sandbox game built with **Three.js Orthographic 3D + TypeScript + Vite**.
+
+Explore multi-tiered interconnected 8×8 diorama blocks spanning weathered cyberpunk shipping-container stacks (**Stella Beach**), a procedurally generated **Coastal Viaduct Highway**, and the sleek affluent district & orbital launch pads of **Vespera Beach**. Earn credits through odd jobs, inter-city contracts, ore mining, wired switch puzzles, and relic hunting to upgrade your fleet from a starter bike all the way to an interplanetary starship.
+
+## Play in the Browser
+
+- **GitHub Pages (Live):** Play directly in any browser at **https://dezboi.github.io/tidewater-3d/** (served from `main` → `/docs`).
+- **Offline Single-File Build:** Open [`docs/index.html`](./docs/index.html) directly in any modern browser — Three.js, styles, and all 16 city chunks are bundled inline with zero external dependencies.
+
+## Controls
+
+| Key | Action |
+|---|---|
+| `W` `A` `S` `D` / Arrow Keys | Move along isometric grid streets, catwalks & stairs |
+| `E` / `Space` | Interact with consoles, switches, ore veins & artifacts |
+| `F` | Mount / dismount bike or open canopy & enter / exit Hover Car |
+| `V` | Swap between owned street rides (Bike, Hover Bike, Hover Car) |
+| `Q` / `R` or Mouse Drag | Rotate camera (90° snap or free orbit) |
+| Mouse Wheel | Zoom in / out |
+| `O` | Toggle graphic-novel ink outlines |
+| `G` | Toggle 8×8 chunk grid overlay |
+
+## Local Development
+
+```bash
+npm install
+npm run dev
+```
+
+Build a fresh self-contained single-file browser export:
+
+```bash
+npm run build:standalone -- docs/index.html
+```
+
+## Architecture & Milestones
+
+See [`ROADMAP.md`](./ROADMAP.md) for full milestone tracking:
+- **M0 / M0.4:** Three.js Orthographic 3D + TypeScript stack, modular 8×8 `BlockChunk` JSON schema, 3-slot `SaveDataV1` persistence, and O(1) dual-city chunk streaming (`Stella Beach` ↔ `Coastal Viaduct` ↔ `Vespera Beach Spaceport`).
+- **M1 / M1.5:** Weathered corrugated PBR materials, additive neon bloom, 3D rain & wet-road sheen, smart camera cutaway occlusion, sculpted 5-tier vehicles/ships, and articulated multi-joint courier animations (walking, stair climbing, bike mounting/riding, and gull-wing Hover Car canopy entry).
+- **Next (M2+):** Walkable cutaway building interiors, customizable Nomad Planetary Shuttle mobile home, ambient NPCs & traffic, and playable off-world mining biomes.

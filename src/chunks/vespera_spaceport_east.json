@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "vespera_spaceport_east",
+  "name": "Vespera Orbital Launch Apron",
+  "city": "Vespera Beach",
+  "bx": 9,
+  "by": 0,
+  "theme": "spaceport",
+  "defaultGround": "plaza_bluffs",
+  "groundOverrides": [
+    { "x": 0, "y": 1, "w": 6, "h": 6, "type": "pad" },
+    { "x": 2, "y": 7, "w": 2, "h": 1, "type": "road_bluffs" }
+  ],
+  "structures": [
+    { "x": 7, "y": 1, "z": 0, "style": "utility", "roofProp": "antenna" },
+    { "x": 7, "y": 6, "z": 0, "style": "utility", "roofProp": "ac" }
+  ],
+  "props": [
+    { "type": "fuel_tank", "x": 6.8, "y": 2.6, "z": 0 },
+    { "type": "fuel_tank", "x": 6.8, "y": 4.8, "z": 0 },
+    { "type": "lamp", "x": 0.4, "y": 0.5, "z": 0, "theme": "bluffs" },
+    { "type": "lamp", "x": 5.6, "y": 0.5, "z": 0, "theme": "bluffs" },
+    { "type": "lamp", "x": 0.4, "y": 7.2, "z": 0, "theme": "bluffs" },
+    { "type": "lamp", "x": 5.6, "y": 7.2, "z": 0, "theme": "bluffs" }
+  ]
+}

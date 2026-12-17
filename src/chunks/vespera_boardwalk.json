@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "vespera_boardwalk",
+  "name": "Vespera Boardwalk & Customs",
+  "city": "Vespera Beach",
+  "bx": 7,
+  "by": 1,
+  "theme": "beach",
+  "defaultGround": "plaza_bluffs",
+  "groundOverrides": [
+    { "x": 0, "y": 2, "w": 8, "h": 2, "type": "road_bluffs" },
+    { "x": 3, "y": 0, "w": 2, "h": 4, "type": "road_bluffs" },
+    { "x": 3, "y": 1, "w": 2, "h": 1, "type": "crosswalk_bluffs" },
+    { "x": 5, "y": 2, "w": 1, "h": 2, "type": "crosswalk_bluffs" },
+    { "x": 0, "y": 5, "w": 8, "h": 2, "type": "sand" },
+    { "x": 0, "y": 7, "w": 8, "h": 1, "type": "water" }
+  ],
+  "structures": [
+    { "x": 1, "y": 0, "z": 0, "style": "bluffs_white", "sign": "VESPERA", "door": true },
+    { "x": 2, "y": 0, "z": 0, "style": "bluffs_glass" },
+    { "x": 1, "y": 0, "z": 1, "style": "bluffs_glass", "roofProp": "solar" },
+    { "x": 6, "y": 0, "z": 0, "style": "bluffs_white", "door": true, "awning": true },
+    { "x": 6, "y": 0, "z": 1, "style": "bluffs_white", "roofProp": "garden" }
+  ],
+  "terminals": [
+    { "id": "term_vespera_customs", "name": "Vespera Boardwalk Transit Desk", "x": 2, "y": 1, "z": 0, "kind": "dispatch_market", "theme": "bluffs" }
+  ],
+  "props": [
+    { "type": "arch_sign", "x": 0.8, "y": 3.0, "z": 0, "label": "VESPERA BEACH" },
+    { "type": "palm", "x": 1.2, "y": 5.5, "z": 0 },
+    { "type": "palm", "x": 3.6, "y": 5.8, "z": 0 },
+    { "type": "palm", "x": 6.5, "y": 5.5, "z": 0 },
+    { "type": "fountain", "x": 6.0, "y": 4.5, "z": 0 },
+    { "type": "lamp", "x": 2.4, "y": 1.6, "z": 0, "theme": "bluffs" },
+    { "type": "lamp", "x": 5.5, "y": 1.6, "z": 0, "theme": "bluffs" }
+  ]
+}

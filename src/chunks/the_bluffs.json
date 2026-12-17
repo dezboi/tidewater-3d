@@ -1,0 +1,283 @@
+{
+  "schemaVersion": 1,
+  "id": "the_bluffs",
+  "name": "The Bluffs",
+  "bx": 2,
+  "by": 0,
+  "theme": "bluffs",
+  "defaultGround": "plaza_bluffs",
+  "groundOverrides": [
+    {
+      "x": 0,
+      "y": 3,
+      "w": 7,
+      "h": 2,
+      "type": "road_bluffs"
+    }
+  ],
+  "structures": [
+    {
+      "x": 1,
+      "y": 1,
+      "z": 0,
+      "style": "bluffs_white",
+      "sign": "THE BLUFFS",
+      "door": true
+    },
+    {
+      "x": 2,
+      "y": 1,
+      "z": 0,
+      "style": "bluffs_glass"
+    },
+    {
+      "x": 1,
+      "y": 1,
+      "z": 1,
+      "style": "bluffs_glass",
+      "roofProp": "solar"
+    },
+    {
+      "x": 2,
+      "y": 1,
+      "z": 1,
+      "style": "bluffs_white",
+      "roofProp": "garden"
+    },
+    {
+      "x": 1,
+      "y": 1,
+      "z": 2,
+      "style": "bluffs_white",
+      "roofProp": "helipad"
+    },
+    {
+      "x": 5,
+      "y": 1,
+      "z": 0,
+      "style": "bluffs_white",
+      "door": true
+    },
+    {
+      "x": 6,
+      "y": 1,
+      "z": 0,
+      "style": "bluffs_glass"
+    },
+    {
+      "x": 6,
+      "y": 1,
+      "z": 1,
+      "style": "bluffs_white",
+      "roofProp": "garden"
+    },
+    {
+      "x": 2,
+      "y": 6,
+      "z": 0,
+      "style": "bluffs_white",
+      "door": true,
+      "awning": true
+    },
+    {
+      "x": 3,
+      "y": 6,
+      "z": 0,
+      "style": "bluffs_glass"
+    },
+    {
+      "x": 3,
+      "y": 6,
+      "z": 1,
+      "style": "bluffs_white",
+      "roofProp": "garden"
+    }
+  ],
+  "platforms": [
+    {
+      "x": 0,
+      "y": 2,
+      "z": 1,
+      "style": "glass"
+    },
+    {
+      "x": 1,
+      "y": 2,
+      "z": 1,
+      "style": "glass"
+    },
+    {
+      "x": 2,
+      "y": 2,
+      "z": 1,
+      "style": "glass"
+    },
+    {
+      "x": 3,
+      "y": 2,
+      "z": 1,
+      "style": "glass"
+    },
+    {
+      "x": 4,
+      "y": 2,
+      "z": 1,
+      "style": "glass"
+    },
+    {
+      "x": 5,
+      "y": 2,
+      "z": 1,
+      "style": "glass"
+    },
+    {
+      "x": 5,
+      "y": 1,
+      "z": 1,
+      "style": "glass"
+    },
+    {
+      "x": 2,
+      "y": 3,
+      "z": 1,
+      "style": "glass"
+    },
+    {
+      "x": 2,
+      "y": 4,
+      "z": 1,
+      "style": "glass"
+    },
+    {
+      "x": 2,
+      "y": 5,
+      "z": 1,
+      "style": "glass"
+    },
+    {
+      "x": 2,
+      "y": 6,
+      "z": 1,
+      "style": "glass"
+    }
+  ],
+  "stairs": [
+    {
+      "x": 4,
+      "y": 3,
+      "z": 0,
+      "dir": "N",
+      "style": "glass"
+    }
+  ],
+  "barriers": [
+    {
+      "x": 0,
+      "y": 7,
+      "style": "bluffs_wall"
+    },
+    {
+      "x": 1,
+      "y": 7,
+      "style": "bluffs_wall"
+    },
+    {
+      "x": 2,
+      "y": 7,
+      "style": "bluffs_wall"
+    },
+    {
+      "x": 3,
+      "y": 7,
+      "style": "bluffs_wall"
+    },
+    {
+      "x": 4,
+      "y": 7,
+      "style": "bluffs_wall"
+    },
+    {
+      "x": 5,
+      "y": 7,
+      "style": "bluffs_wall"
+    },
+    {
+      "x": 6,
+      "y": 7,
+      "style": "bluffs_wall"
+    },
+    {
+      "x": 7,
+      "y": 7,
+      "style": "bluffs_wall"
+    }
+  ],
+  "terminals": [
+    {
+      "id": "term_bluffs",
+      "name": "Bluffs High-Value Exchange",
+      "x": 1,
+      "y": 2,
+      "z": 0,
+      "kind": "bluffs_exchange",
+      "theme": "bluffs",
+      "loreId": "lore_bluffs"
+    },
+    {
+      "id": "term_bluffs_upper",
+      "name": "Bluffs Skywalk Console",
+      "x": 2,
+      "y": 5,
+      "z": 1,
+      "kind": "relay",
+      "theme": "bluffs"
+    }
+  ],
+  "props": [
+    {
+      "type": "fountain",
+      "x": 0.4,
+      "y": 2.2,
+      "z": 0
+    },
+    {
+      "type": "tree",
+      "x": 0.5,
+      "y": 5.6,
+      "z": 0
+    },
+    {
+      "type": "tree",
+      "x": 5.4,
+      "y": 5.6,
+      "z": 0
+    },
+    {
+      "type": "tree",
+      "x": 6.4,
+      "y": 5.2,
+      "z": 0
+    },
+    {
+      "type": "hover_car_npc",
+      "x": 4.4,
+      "y": 3.5,
+      "z": 0
+    },
+    {
+      "type": "lamp",
+      "x": 0.6,
+      "y": 2.6,
+      "z": 0,
+      "theme": "bluffs"
+    },
+    {
+      "type": "lamp",
+      "x": 4.6,
+      "y": 2.6,
+      "z": 0,
+      "theme": "bluffs"
+    }
+  ],
+  "city": "Stella Beach"
+}

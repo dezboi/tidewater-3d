@@ -1,0 +1,215 @@
+{
+  "schemaVersion": 1,
+  "id": "slums_crossroads",
+  "name": "Slums Crossroads",
+  "bx": 1,
+  "by": 1,
+  "theme": "slums",
+  "defaultGround": "concrete",
+  "groundOverrides": [
+    {
+      "x": 0,
+      "y": 2,
+      "w": 8,
+      "h": 2,
+      "type": "road"
+    },
+    {
+      "x": 3,
+      "y": 0,
+      "w": 2,
+      "h": 8,
+      "type": "road"
+    },
+    {
+      "x": 2,
+      "y": 2,
+      "w": 1,
+      "h": 2,
+      "type": "crosswalk"
+    },
+    {
+      "x": 5,
+      "y": 2,
+      "w": 1,
+      "h": 2,
+      "type": "crosswalk"
+    },
+    {
+      "x": 3,
+      "y": 1,
+      "w": 2,
+      "h": 1,
+      "type": "crosswalk"
+    },
+    {
+      "x": 3,
+      "y": 4,
+      "w": 2,
+      "h": 1,
+      "type": "crosswalk"
+    }
+  ],
+  "structures": [
+    {
+      "x": 0,
+      "y": 0,
+      "z": 0,
+      "style": "utility",
+      "roofProp": "ac"
+    },
+    {
+      "x": 6,
+      "y": 0,
+      "z": 0,
+      "style": "utility",
+      "roofProp": "ac"
+    },
+    {
+      "x": 0,
+      "y": 5,
+      "z": 0,
+      "style": "container_rust",
+      "awning": true
+    },
+    {
+      "x": 1,
+      "y": 5,
+      "z": 0,
+      "style": "container_teal"
+    },
+    {
+      "x": 0,
+      "y": 5,
+      "z": 1,
+      "style": "container_teal",
+      "roofProp": "ac"
+    },
+    {
+      "x": 6,
+      "y": 5,
+      "z": 0,
+      "style": "container_slate",
+      "ac": true
+    },
+    {
+      "x": 7,
+      "y": 5,
+      "z": 0,
+      "style": "container_rust",
+      "roofProp": "antenna"
+    }
+  ],
+  "terminals": [
+    {
+      "id": "term_crossroads",
+      "name": "Crossroads Dispatch & Market",
+      "x": 5,
+      "y": 1,
+      "z": 0,
+      "kind": "dispatch_market",
+      "theme": "slums",
+      "loreId": "lore_border"
+    }
+  ],
+  "switches": [
+    {
+      "id": "sw_checkpoint_a",
+      "name": "Crossroads Breaker Lever A",
+      "circuit": "checkpoint",
+      "x": 1,
+      "y": 0,
+      "z": 0,
+      "hint": "Wired north toward the Checkpoint Security Gate (1 of 2)."
+    }
+  ],
+  "conduits": [
+    {
+      "switchId": "sw_checkpoint_a",
+      "points": [
+        [
+          1,
+          0,
+          0.15
+        ],
+        [
+          1,
+          -1,
+          0.15
+        ],
+        [
+          2,
+          -1,
+          0.15
+        ],
+        [
+          2,
+          -3,
+          0.15
+        ],
+        [
+          3,
+          -3,
+          0.15
+        ]
+      ]
+    }
+  ],
+  "props": [
+    {
+      "type": "charger",
+      "x": 2.2,
+      "y": 4.6,
+      "z": 0
+    },
+    {
+      "type": "lamp",
+      "x": 2.4,
+      "y": 1.5,
+      "z": 0,
+      "theme": "slums"
+    },
+    {
+      "type": "lamp",
+      "x": 5.4,
+      "y": 1.5,
+      "z": 0,
+      "theme": "slums"
+    },
+    {
+      "type": "lamp",
+      "x": 2.4,
+      "y": 4.5,
+      "z": 0,
+      "theme": "slums"
+    },
+    {
+      "type": "lamp",
+      "x": 5.4,
+      "y": 4.5,
+      "z": 0,
+      "theme": "slums"
+    },
+    {
+      "type": "crates",
+      "x": 5.8,
+      "y": 4.7,
+      "z": 0
+    }
+  ],
+  "cables": [
+    {
+      "from": [
+        0.5,
+        0.5,
+        1.1
+      ],
+      "to": [
+        6.5,
+        0.5,
+        1.1
+      ]
+    }
+  ],
+  "city": "Stella Beach"
+}

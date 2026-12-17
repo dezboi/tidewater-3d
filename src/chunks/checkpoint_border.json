@@ -1,0 +1,306 @@
+{
+  "schemaVersion": 1,
+  "id": "checkpoint_border",
+  "name": "The Checkpoint",
+  "bx": 1,
+  "by": 0,
+  "theme": "border",
+  "defaultGround": "concrete",
+  "groundOverrides": [
+    {
+      "x": 4,
+      "y": 0,
+      "w": 4,
+      "h": 8,
+      "type": "plaza_bluffs"
+    },
+    {
+      "x": 3,
+      "y": 3,
+      "w": 2,
+      "h": 5,
+      "type": "road_bluffs"
+    },
+    {
+      "x": 3,
+      "y": 3,
+      "w": 5,
+      "h": 2,
+      "type": "road_bluffs"
+    },
+    {
+      "x": 3,
+      "y": 5,
+      "w": 2,
+      "h": 1,
+      "type": "crosswalk_bluffs"
+    },
+    {
+      "x": 5,
+      "y": 3,
+      "w": 1,
+      "h": 2,
+      "type": "crosswalk_bluffs"
+    }
+  ],
+  "structures": [
+    {
+      "x": 0,
+      "y": 1,
+      "z": 0,
+      "style": "container_rust",
+      "ac": true
+    },
+    {
+      "x": 1,
+      "y": 1,
+      "z": 0,
+      "style": "container_teal",
+      "door": true
+    },
+    {
+      "x": 0,
+      "y": 1,
+      "z": 1,
+      "style": "container_teal",
+      "roofProp": "ac"
+    },
+    {
+      "x": 1,
+      "y": 1,
+      "z": 1,
+      "style": "container_rust"
+    },
+    {
+      "x": 0,
+      "y": 5,
+      "z": 0,
+      "style": "container_rust",
+      "awning": true
+    },
+    {
+      "x": 1,
+      "y": 5,
+      "z": 0,
+      "style": "container_slate"
+    },
+    {
+      "x": 6,
+      "y": 1,
+      "z": 0,
+      "style": "bluffs_white",
+      "door": true
+    },
+    {
+      "x": 7,
+      "y": 1,
+      "z": 0,
+      "style": "bluffs_glass"
+    },
+    {
+      "x": 6,
+      "y": 1,
+      "z": 1,
+      "style": "bluffs_glass",
+      "roofProp": "solar"
+    },
+    {
+      "x": 7,
+      "y": 1,
+      "z": 1,
+      "style": "bluffs_white",
+      "roofProp": "garden"
+    },
+    {
+      "x": 6,
+      "y": 6,
+      "z": 0,
+      "style": "bluffs_white"
+    }
+  ],
+  "platforms": [
+    {
+      "x": 0,
+      "y": 2,
+      "z": 1,
+      "style": "metal"
+    },
+    {
+      "x": 1,
+      "y": 2,
+      "z": 1,
+      "style": "metal"
+    },
+    {
+      "x": 2,
+      "y": 2,
+      "z": 1,
+      "style": "metal"
+    },
+    {
+      "x": 3,
+      "y": 2,
+      "z": 1,
+      "style": "metal"
+    },
+    {
+      "x": 4,
+      "y": 2,
+      "z": 1,
+      "style": "glass"
+    },
+    {
+      "x": 5,
+      "y": 2,
+      "z": 1,
+      "style": "glass"
+    },
+    {
+      "x": 6,
+      "y": 2,
+      "z": 1,
+      "style": "glass"
+    },
+    {
+      "x": 7,
+      "y": 2,
+      "z": 1,
+      "style": "glass"
+    }
+  ],
+  "stairs": [
+    {
+      "x": 1,
+      "y": 3,
+      "z": 0,
+      "dir": "N",
+      "style": "metal"
+    }
+  ],
+  "barriers": [
+    {
+      "x": 2,
+      "y": 0,
+      "style": "slums_fence"
+    },
+    {
+      "x": 2,
+      "y": 1,
+      "style": "slums_fence"
+    },
+    {
+      "x": 2,
+      "y": 2,
+      "style": "slums_fence"
+    },
+    {
+      "x": 2,
+      "y": 3,
+      "style": "slums_fence"
+    },
+    {
+      "x": 2,
+      "y": 4,
+      "style": "slums_fence"
+    },
+    {
+      "x": 5,
+      "y": 7,
+      "style": "bluffs_wall"
+    },
+    {
+      "x": 6,
+      "y": 7,
+      "style": "bluffs_wall"
+    },
+    {
+      "x": 7,
+      "y": 7,
+      "style": "bluffs_wall"
+    }
+  ],
+  "switches": [
+    {
+      "id": "sw_checkpoint_b",
+      "name": "Catwalk Voltage Switch B",
+      "circuit": "checkpoint",
+      "x": 1,
+      "y": 2,
+      "z": 1,
+      "hint": "Upper veranda breaker wired into Checkpoint scanner (2 of 2)."
+    },
+    {
+      "id": "sw_relay",
+      "name": "Skybridge Relay Activator",
+      "circuit": "relay",
+      "x": 6,
+      "y": 2,
+      "z": 1,
+      "hint": "Powers the Bluffs skybridge relay dish."
+    }
+  ],
+  "conduits": [
+    {
+      "switchId": "sw_checkpoint_b",
+      "points": [
+        [
+          1,
+          2,
+          1.1
+        ],
+        [
+          2.2,
+          2,
+          1.1
+        ],
+        [
+          3,
+          2,
+          1.1
+        ],
+        [
+          3,
+          5,
+          1.15
+        ]
+      ]
+    },
+    {
+      "switchId": "sw_relay",
+      "points": [
+        [
+          6,
+          2,
+          1.1
+        ],
+        [
+          7,
+          2,
+          1.1
+        ]
+      ]
+    }
+  ],
+  "props": [
+    {
+      "type": "checkpoint_gate",
+      "x": 3.5,
+      "y": 5,
+      "z": 0
+    },
+    {
+      "type": "lamp",
+      "x": 5.4,
+      "y": 2.6,
+      "z": 0,
+      "theme": "bluffs"
+    },
+    {
+      "type": "tree",
+      "x": 7.2,
+      "y": 5.5,
+      "z": 0
+    }
+  ],
+  "city": "Stella Beach"
+}

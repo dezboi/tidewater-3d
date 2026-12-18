@@ -985,3 +985,115 @@ body.mission-pulse::after {
   animation: missionEdgeFlash 0.85s ease-out forwards;
 }
 
+/* === DIRECTIONAL WAYPOINT NAVIGATOR ARROW (HUD EDGE POINTER & BEACON CALLOUT) === */
+.waypoint-nav {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 22;
+  display: none;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px 5px 7px;
+  border-radius: 999px;
+  background: rgba(11, 18, 26, 0.9);
+  border: 1.5px solid #ffd257;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65), 0 0 16px rgba(255, 210, 87, 0.32);
+  backdrop-filter: blur(5px);
+  pointer-events: none;
+  white-space: nowrap;
+  font-family: ui-monospace, monospace;
+}
+.waypoint-nav.show {
+  display: inline-flex;
+}
+.waypoint-nav.cyan {
+  border-color: #5ceef7;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65), 0 0 16px rgba(92, 238, 247, 0.32);
+}
+.waypoint-nav.crimson {
+  border-color: #ff6478;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65), 0 0 16px rgba(255, 100, 120, 0.36);
+}
+.wn-arrow-wrap {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(255, 210, 87, 0.2);
+  color: #ffd866;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 24px;
+}
+.waypoint-nav.cyan .wn-arrow-wrap {
+  background: rgba(92, 238, 247, 0.2);
+  color: #79f7ff;
+}
+.waypoint-nav.crimson .wn-arrow-wrap {
+  background: rgba(255, 100, 120, 0.22);
+  color: #ff8c9b;
+}
+.wn-arrow {
+  display: block;
+  transform-origin: 50% 50%;
+  filter: drop-shadow(0 0 4px currentColor);
+}
+.wn-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.1;
+}
+.wn-label {
+  color: #eef7fc;
+  font-weight: 700;
+  max-width: 175px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wn-dist {
+  color: #ffd866;
+  font-weight: 800;
+}
+.waypoint-nav.cyan .wn-dist { color: #79f7ff; }
+.waypoint-nav.crimson .wn-dist { color: #ff8c9b; }
+
+.nav-inline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 210, 87, 0.18);
+  border: 1px solid rgba(255, 210, 87, 0.55);
+  color: #ffe078;
+  font-family: ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  vertical-align: middle;
+}
+.nav-inline-arrow {
+  display: inline-block;
+  transform-origin: 50% 50%;
+  line-height: 1;
+}
+
+@media (max-width: 900px) {
+  .waypoint-nav {
+    padding: 4px 8px 4px 5px;
+    gap: 5px;
+  }
+  .wn-arrow-wrap {
+    width: 21px;
+    height: 21px;
+    flex-basis: 21px;
+  }
+  .wn-text { font-size: 10px; gap: 5px; }
+  .wn-label { max-width: 122px; }
+}
+
+

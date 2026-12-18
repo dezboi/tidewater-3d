@@ -105,6 +105,9 @@ export class ThreeScene {
   private artifactVisuals = new Map<string, THREE.Group>();
   private blueprintVisuals = new Map<string, THREE.Group>();
   private waypointMarker!: THREE.Group;
+  private navArrowGroup!: THREE.Group;
+  private navArrowMat!: THREE.MeshBasicMaterial;
+  private navArrowSubMat!: THREE.MeshBasicMaterial;
 
   private playerGroup = new THREE.Group();
   private playerAnimator!: PlayerAnimator;
@@ -227,6 +230,20 @@ export class ThreeScene {
     const hit = new THREE.Vector3();
     if (!this.aimRaycaster.ray.intersectPlane(plane, hit)) return null;
     return { x: hit.x / TILE + 0.5, y: hit.z / TILE + 0.5 };
+  }
+
+  /** Projects a 3D world-space position into viewport pixel coordinates using the active orthographic camera */
+  projectWorldToScreen(worldPos: THREE.Vector3): { x: number; y: number; width: number; height: number } {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const w = Math.max(1, rect.width || window.innerWidth || 1280);
+    const h = Math.max(1, rect.height || window.innerHeight || 720);
+    const proj = worldPos.clone().project(this.camera);
+    return {
+      x: rect.left + (proj.x * 0.5 + 0.5) * w,
+      y: rect.top + (-proj.y * 0.5 + 0.5) * h,
+      width: w,
+      height: h
+    };
   }
 
   private onResize(): void {
@@ -876,11 +893,60 @@ export class ThreeScene {
 
     // Waypoint Beacon
     this.waypointMarker = new THREE.Group();
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.8, 4), this.mats.amber);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.86, 4), this.mats.amber);
     cone.rotation.x = Math.PI;
-    this.waypointMarker.add(cone);
+    const wpRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.58, 24),
+      new THREE.MeshBasicMaterial({ color: '#ffd257', side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
+    );
+    wpRing.rotation.x = -Math.PI * 0.5;
+    wpRing.position.y = -1.45;
+    const wpGlow = createBloomSprite(this.mats.glowAmberTex, 2.2, 2.2, 0.65);
+    this.waypointMarker.add(cone, wpRing, wpGlow);
     this.waypointMarker.visible = false;
     this.exteriorGroup.add(this.waypointMarker);
+
+    // 3D Player-Orbiting Directional Navigator Arrow (double chevron pointing along local +Z)
+    this.navArrowGroup = new THREE.Group();
+    this.navArrowMat = new THREE.MeshBasicMaterial({
+      color: '#ffd257',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.96,
+      depthTest: false
+    });
+    this.navArrowSubMat = new THREE.MeshBasicMaterial({
+      color: '#ffd257',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.55,
+      depthTest: false
+    });
+
+    const chevShape = new THREE.Shape();
+    chevShape.moveTo(0, 0.44);       // forward tip (+Y -> rotated +X90 -> +Z)
+    chevShape.lineTo(0.34, -0.14);   // right wing
+    chevShape.lineTo(0.18, -0.22);
+    chevShape.lineTo(0, 0.10);       // inner notch
+    chevShape.lineTo(-0.18, -0.22);
+    chevShape.lineTo(-0.34, -0.14);  // left wing
+    chevShape.closePath();
+
+    const chevGeo = new THREE.ExtrudeGeometry(chevShape, { depth: 0.055, bevelEnabled: false });
+    const leadChev = new THREE.Mesh(chevGeo, this.navArrowMat);
+    leadChev.rotation.x = Math.PI * 0.5;
+    leadChev.position.y = 0.06;
+    leadChev.renderOrder = 15;
+
+    const trailChev = new THREE.Mesh(chevGeo, this.navArrowSubMat);
+    trailChev.rotation.x = Math.PI * 0.5;
+    trailChev.scale.set(0.74, 0.74, 0.8);
+    trailChev.position.set(0, 0.05, -0.28);
+    trailChev.renderOrder = 14;
+
+    this.navArrowGroup.add(leadChev, trailChev);
+    this.navArrowGroup.visible = false;
+    this.scene.add(this.navArrowGroup);
   }
 
   /** Renders current 3D location and captures a crisp offscreen copy for Turn-Based Battle backdrop blur */
@@ -1006,7 +1072,8 @@ export class ThreeScene {
     shuttleUpgrades: Set<string>;
     shuttleLightMode: 'warm' | 'cyan';
     activeInteriorId: InteriorId | null;
-    activeTargetPos: { x: number; y: number; z: number } | null;
+    activeTargetPos: { x: number; y: number; z: number; accent?: 'gold' | 'cyan' | 'crimson' } | null;
+    interiorNavWorldPos?: { x: number; z: number; accent?: 'gold' | 'cyan' | 'crimson' } | null;
     solvedPanels: Set<string>;
     liftLevel: number;
     salvagePos: { x: number; y: number; z: number } | null;
@@ -1017,7 +1084,7 @@ export class ThreeScene {
       player, bestStreetVehicleId, bestPadShipId, onStairs, interactPulse,
       mountAnim, parkedVehicle, checkpointOpen, circuits, collectedArtifacts,
       collectedBlueprints, equippedArtifacts, shuttleUpgrades, shuttleLightMode, activeInteriorId,
-      activeTargetPos, solvedPanels, liftLevel, salvagePos, dt, t
+      activeTargetPos, interiorNavWorldPos, solvedPanels, liftLevel, salvagePos, dt, t
     } = params;
 
     // === MILESTONE 2: WALKABLE 3D CUTAWAY INTERIOR MODE ===
@@ -1037,6 +1104,26 @@ export class ThreeScene {
       this.playerAnimator.root.visible = true;
       this.playerRing.visible = true;
       for (const rig of Object.values(this.streetVehicleRigs)) rig.group.visible = false;
+
+      if (interiorNavWorldPos) {
+        const idx = interiorNavWorldPos.x - pp.x;
+        const idz = interiorNavWorldPos.z - pp.z;
+        const idist = Math.hypot(idx, idz);
+        if (idist > 1.25) {
+          const ang = Math.atan2(idx, idz);
+          const rad = 0.85 + Math.sin(t * 5.2) * 0.06;
+          const col = interiorNavWorldPos.accent === 'crimson' ? '#ff6478' : interiorNavWorldPos.accent === 'cyan' ? '#5ceef7' : '#ffd257';
+          this.navArrowMat.color.set(col);
+          this.navArrowSubMat.color.set(col);
+          this.navArrowGroup.visible = true;
+          this.navArrowGroup.position.set(pp.x + Math.sin(ang) * rad, 0.08, pp.z + Math.cos(ang) * rad);
+          this.navArrowGroup.rotation.set(0, ang, 0);
+        } else {
+          this.navArrowGroup.visible = false;
+        }
+      } else {
+        this.navArrowGroup.visible = false;
+      }
 
       this.playerAnimator.update({
         mode: horizSpeed > 0.25 ? 'walk' : 'idle',
@@ -1279,8 +1366,26 @@ export class ThreeScene {
       this.waypointMarker.visible = true;
       this.waypointMarker.position.set(wp.x, wp.y + Math.sin(t * 4.5) * 0.22, wp.z);
       this.waypointMarker.rotation.y = t * 2.2;
+
+      const dx = wp.x - pp.x;
+      const dz = wp.z - pp.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 1.9) {
+        const ang = Math.atan2(dx, dz);
+        const baseRad = showAttachedVeh ? 1.58 : 0.98;
+        const rad = baseRad + Math.sin(t * 5.4) * 0.08;
+        const col = activeTargetPos.accent === 'crimson' ? '#ff6478' : activeTargetPos.accent === 'cyan' ? '#5ceef7' : '#ffd257';
+        this.navArrowMat.color.set(col);
+        this.navArrowSubMat.color.set(col);
+        this.navArrowGroup.visible = true;
+        this.navArrowGroup.position.set(pp.x + Math.sin(ang) * rad, pp.y + 0.14, pp.z + Math.cos(ang) * rad);
+        this.navArrowGroup.rotation.set(0, ang, 0);
+      } else {
+        this.navArrowGroup.visible = false;
+      }
     } else {
       this.waypointMarker.visible = false;
+      this.navArrowGroup.visible = false;
     }
 
     // Pulse shared CRT screen materials once per frame

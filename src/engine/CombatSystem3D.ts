@@ -289,6 +289,23 @@ export class CombatSystem3D {
     return best;
   }
 
+  /** Nearest live hostile target for active Bounty waypoint navigation */
+  findNearestBountyEnemy(px: number, py: number, viaductOnly = false): { x: number; y: number; z: number; name: string } | null {
+    let best: { x: number; y: number; z: number; name: string; score: number } | null = null;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      if (viaductOnly && (e.x < 18 || e.x > 54)) continue;
+      const d = Math.hypot(e.x - px, e.y - py);
+      // Prefer actual raiders/interceptors over unprovoked Bluffs law-enforcement patrols
+      const penalty = e.def.lawEnforcement && !e.provoked ? 250 : 0;
+      const score = d + penalty;
+      if (!best || score < best.score) {
+        best = { x: e.x, y: e.y, z: e.z, name: e.def.name, score };
+      }
+    }
+    return best ? { x: best.x, y: best.y, z: best.z, name: best.name } : null;
+  }
+
   /** Marks an overworld hostile defeated after winning a Turn-Based Battle (90s calm respawn) */
   markEnemyDefeated(id: string): EnemySpawnDef | null {
     const e = this.enemies.find(item => item.def.id === id);

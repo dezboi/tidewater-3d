@@ -539,19 +539,34 @@ function acceptJob(jobId: string): void {
   updateHUD();
 }
 
-function getActiveJobWaypoint(): { x: number; y: number; z: number; label: string } | null {
+interface WaypointTarget {
+  x: number;
+  y: number;
+  z: number;
+  label: string;
+  accent: 'gold' | 'cyan' | 'crimson';
+}
+
+function getActiveJobWaypoint(): WaypointTarget | null {
   const job = JOB_TEMPLATES.find(j => j.id === state.activeJobId);
   if (!job) return null;
   if (job.kind === 'salvage' && job.salvagePos && !salvageCollected) {
-    return { x: job.salvagePos.x - 0.5, y: job.salvagePos.y - 0.5, z: job.salvagePos.z, label: job.salvagePos.label };
+    return { x: job.salvagePos.x - 0.5, y: job.salvagePos.y - 0.5, z: job.salvagePos.z, label: job.salvagePos.label, accent: 'cyan' };
+  }
+  if (job.kind === 'bounty' && jobKills < (job.bountyTargetCount ?? 2) && !activeInteriorId) {
+    const viaductOnly = job.id === 'job_viaduct_bounty';
+    const host = scene3d.combat.findNearestBountyEnemy(state.player.x, state.player.y, viaductOnly);
+    if (host) {
+      return { x: host.x - 0.5, y: host.y - 0.5, z: host.z, label: host.name, accent: 'crimson' };
+    }
   }
   if (job.kind === 'chain' && job.stops && job.stops[jobStopIndex]) {
     const stop = job.stops[jobStopIndex];
     const tm = world.terminals.find(t => t.id === stop.targetTerminal);
-    if (tm) return { x: tm.x, y: tm.y, z: tm.z, label: stop.name };
+    if (tm) return { x: tm.x, y: tm.y, z: tm.z, label: stop.name, accent: 'cyan' };
   }
   const tm = world.terminals.find(t => t.id === job.targetTerminal);
-  return tm ? { x: tm.x, y: tm.y, z: tm.z, label: job.toName } : null;
+  return tm ? { x: tm.x, y: tm.y, z: tm.z, label: job.toName, accent: 'gold' } : null;
 }
 
 function getMineBonus(): number {
@@ -2425,22 +2440,48 @@ function drawStreamMinimap(): void {
     mapCtx.strokeRect(x + 1.5, y + 1.5, cellW - 3, cellH - 3);
   }
 
-  // Active job target dot (supports salvage pods, multi-stop chains, and terminals)
+  // Active job target dot & directional vector line
+  const px = padX + (state.player.x / CHUNK_SIZE - world.minBx) * cellW;
+  const py = padY + (state.player.y / CHUNK_SIZE - world.minBy) * cellH;
   const wp = getActiveJobWaypoint();
   if (wp) {
     const tx = padX + ((wp.x + 0.5) / CHUNK_SIZE - world.minBx) * cellW;
     const ty = padY + ((wp.y + 0.5) / CHUNK_SIZE - world.minBy) * cellH;
+    mapCtx.save();
+    mapCtx.strokeStyle = 'rgba(247, 207, 99, 0.65)';
+    mapCtx.lineWidth = 1.2;
+    mapCtx.setLineDash([3, 2]);
+    mapCtx.beginPath();
+    mapCtx.moveTo(px, py);
+    mapCtx.lineTo(tx, ty);
+    mapCtx.stroke();
+    mapCtx.restore();
     mapCtx.fillStyle = '#f7cf63';
     mapCtx.beginPath(); mapCtx.arc(tx, ty, 3.2, 0, Math.PI * 2); mapCtx.fill();
   }
 
   // Player dot
-  const px = padX + (state.player.x / CHUNK_SIZE - world.minBx) * cellW;
-  const py = padY + (state.player.y / CHUNK_SIZE - world.minBy) * cellH;
   mapCtx.fillStyle = '#ffffff';
   mapCtx.beginPath(); mapCtx.arc(px, py, 3.3, 0, Math.PI * 2); mapCtx.fill();
   mapCtx.strokeStyle = '#5ceef7'; mapCtx.lineWidth = 1.5; mapCtx.stroke();
 }
+
+const waypointNavEl = document.getElementById('waypoint-nav')!;
+waypointNavEl.innerHTML = `
+  <div class="wn-arrow-wrap">
+    <svg class="wn-arrow" id="wn-arrow-svg" viewBox="0 0 24 24" width="16" height="16">
+      <path d="M4 5l16 7-16 7 4.2-7z" fill="currentColor" />
+    </svg>
+  </div>
+  <div class="wn-text">
+    <span class="wn-label" id="wn-label"></span>
+    <span class="wn-dist" id="wn-dist"></span>
+  </div>
+`;
+const wnArrowSvg = document.getElementById('wn-arrow-svg')!;
+const wnLabelEl = document.getElementById('wn-label')!;
+const wnDistEl = document.getElementById('wn-dist')!;
+let lastNavDistText = '--m';
 
 function updateHUD(): void {
   const bp = activeInteriorId ? scene3d.interiors.activeBlueprint : null;
@@ -2513,10 +2554,14 @@ function updateHUD(): void {
     }
   }
 
+  const navChip = job
+    ? `<span class="nav-inline-chip"><span id="hud-job-arrow" class="nav-inline-arrow">➤</span><span id="hud-job-dist">${lastNavDistText}</span></span> `
+    : '';
+
   document.getElementById('hud-job')!.innerHTML = bp
-    ? `<span class="badge">${bp.theme === 'shuttle' ? 'SHUTTLE HOME' : 'INTERIOR'}</span> <strong>${bp.title}</strong> — Walk to glowing pads &amp; press [E] (or [F] to exit)${boostTag}`
+    ? `<span class="badge">${bp.theme === 'shuttle' ? 'SHUTTLE HOME' : 'INTERIOR'}</span> ${navChip}<strong>${bp.title}</strong> — Walk to glowing pads &amp; press [E] (or [F] to exit)${boostTag}`
     : job
-      ? `<span class="badge">${job.kind === 'smuggle' ? 'SMUGGLE' : job.kind === 'bounty' ? 'BOUNTY' : 'CONTRACT'}</span> <strong>${job.title}</strong> → ${targetLabel} <span class="cr">(${Math.round(job.reward * getPayMult(job))} CR)</span>${jobExtra}${boostTag}`
+      ? `<span class="badge">${job.kind === 'smuggle' ? 'SMUGGLE' : job.kind === 'bounty' ? 'BOUNTY' : 'CONTRACT'}</span> ${navChip}<strong>${job.title}</strong> → ${targetLabel} <span class="cr">(${Math.round(job.reward * getPayMult(job))} CR)</span>${jobExtra}${boostTag}`
       : `<span class="badge">SANDBOX</span> Visit Workshop, Dojo &amp; Bookstores · [B] Manuals &amp; Gear · [J] Duel Nearby${boostTag}`;
 
   // Sync Combat Vitals HUD (Milestone 3.5)
@@ -3119,6 +3164,7 @@ function tick(now: number): void {
 
   const activeJob = JOB_TEMPLATES.find(j => j.id === state.activeJobId);
   const wpTarget = getActiveJobWaypoint();
+  const interiorNav = resolveInteriorNavTarget(activeJob, wpTarget);
   const salvagePos =
     !activeInteriorId && activeJob?.kind === 'salvage' && activeJob.salvagePos && !salvageCollected
       ? { x: activeJob.salvagePos.x, y: activeJob.salvagePos.y, z: activeJob.salvagePos.z }
@@ -3143,7 +3189,8 @@ function tick(now: number): void {
     shuttleUpgrades: state.shuttleUpgrades,
     shuttleLightMode: state.shuttleLightMode,
     activeInteriorId,
-    activeTargetPos: wpTarget ? { x: wpTarget.x, y: wpTarget.y, z: wpTarget.z } : null,
+    activeTargetPos: wpTarget ? { x: wpTarget.x, y: wpTarget.y, z: wpTarget.z, accent: wpTarget.accent } : null,
+    interiorNavWorldPos: interiorNav ? { x: interiorNav.wx, z: interiorNav.wz, accent: interiorNav.accent } : null,
     solvedPanels: state.solvedPanels,
     liftLevel,
     salvagePos,
@@ -3156,7 +3203,137 @@ function tick(now: number): void {
   if (prevNear !== nearest?.id || Math.floor(t * 2) !== Math.floor((t - dt) * 2)) {
     updateHUD();
   }
+  updateWaypointNavigator(wpTarget, interiorNav);
   if (!activeInteriorId) drawStreamMinimap();
+}
+
+function resolveInteriorNavTarget(
+  job: (typeof JOB_TEMPLATES)[number] | undefined,
+  wpTarget: WaypointTarget | null
+): { wx: number; wz: number; label: string; accent: 'gold' | 'cyan' | 'crimson' } | null {
+  if (!activeInteriorId || !scene3d.interiors.activeBlueprint || !job || !wpTarget) return null;
+  const bp = scene3d.interiors.activeBlueprint;
+  // Check if the current active target terminal is served right inside this room!
+  const targetTermId =
+    job.kind === 'chain' && job.stops && job.stops[jobStopIndex]
+      ? job.stops[jobStopIndex].targetTerminal
+      : job.targetTerminal;
+  const readyForTerm =
+    (job.kind !== 'salvage' || salvageCollected) &&
+    (job.kind !== 'bounty' || jobKills >= (job.bountyTargetCount ?? 2));
+
+  if (readyForTerm) {
+    let wantAction: string | null = null;
+    if (activeInteriorId === 'sleep_pod' && targetTermId === 'term_sleep') wantAction = 'pod_terminal';
+    else if (activeInteriorId === 'tidewater_garage' && targetTermId === 'term_tidewater') wantAction = 'garage_bay';
+    else if (activeInteriorId === 'bluffs_exchange' && targetTermId === 'term_bluffs') wantAction = 'exchange';
+    else if (activeInteriorId === 'spaceport_concourse' && targetTermId === 'term_vespera_spaceport') wantAction = 'exchange';
+    if (wantAction) {
+      const hs = bp.hotspots.find(h => h.action === wantAction);
+      if (hs) {
+        const w = scene3d.interiors.interiorToWorld(hs.x, hs.y);
+        return { wx: w.x, wz: w.z, label: hs.label, accent: wpTarget.accent };
+      }
+    }
+  }
+  const exitHs = bp.hotspots.find(h => h.action === 'exit');
+  if (!exitHs) return null;
+  const ew = scene3d.interiors.interiorToWorld(exitHs.x, exitHs.y);
+  return { wx: ew.x, wz: ew.z, label: `Exit → ${wpTarget.label}`, accent: wpTarget.accent };
+}
+
+function updateWaypointNavigator(
+  wpTarget: WaypointTarget | null,
+  interiorNav: { wx: number; wz: number; label: string; accent: 'gold' | 'cyan' | 'crimson' } | null
+): void {
+  if (!wpTarget || battleArena.isOpen || modalBackdrop.classList.contains('open')) {
+    waypointNavEl.classList.remove('show');
+    return;
+  }
+
+  let ppWorld = scene3d.gridToWorld(state.player.x - 0.5, state.player.y - 0.5, state.player.z + 0.65);
+  let wpWorld = scene3d.gridToWorld(wpTarget.x, wpTarget.y, wpTarget.z + 1.55);
+  let label = wpTarget.label;
+  let accent = wpTarget.accent;
+  let tierDiff = Math.round(wpTarget.z - state.player.z);
+
+  if (activeInteriorId && interiorNav) {
+    const ip = scene3d.interiors.interiorToWorld(state.player.x, state.player.y);
+    ppWorld = ip.clone();
+    ppWorld.y = 0.75;
+    wpWorld = ip.clone();
+    wpWorld.set(interiorNav.wx, 1.15, interiorNav.wz);
+    label = interiorNav.label;
+    accent = interiorNav.accent;
+    tierDiff = 0;
+  }
+
+  const distMeters = Math.max(0, Math.round(Math.hypot(wpWorld.x - ppWorld.x, wpWorld.z - ppWorld.z)));
+  const tierTag = tierDiff > 0 ? ' ▲UP' : tierDiff < 0 ? ' ▼DN' : '';
+  const distStr = distMeters <= 3 ? 'HERE' : `${distMeters}m${tierTag}`;
+  lastNavDistText = distStr;
+
+  const pScr = scene3d.projectWorldToScreen(ppWorld);
+  const wScr = scene3d.projectWorldToScreen(wpWorld);
+  const vw = wScr.width;
+  const vh = wScr.height;
+  const isCompact = vw <= 900;
+
+  // Compute screen-space direction vector from player to waypoint
+  const rawDx = wScr.x - pScr.x;
+  const rawDy = wScr.y - pScr.y;
+  const angleDeg = Math.atan2(rawDy, rawDx) * (180 / Math.PI);
+
+  // Update inline compass chip in #hud-job bar too
+  const inlineArrow = document.getElementById('hud-job-arrow');
+  if (inlineArrow) inlineArrow.style.transform = `rotate(${angleDeg.toFixed(1)}deg)`;
+  const inlineDist = document.getElementById('hud-job-dist');
+  if (inlineDist && inlineDist.textContent !== distStr) inlineDist.textContent = distStr;
+
+  // Safe viewport inner bounds (clear of top HUD/vitals, interact prompt, and bottom buttons/thumbstick)
+  const promptShown = nearest !== null;
+  const minX = isCompact ? 98 : 124;
+  const maxX = Math.max(minX + 40, vw - (isCompact ? 98 : 124));
+  const minY = isCompact ? 140 : 144;
+  const bottomReserve = isCompact ? (promptShown ? 248 : 204) : (promptShown ? 196 : 154);
+  const maxY = Math.max(minY + 40, vh - bottomReserve);
+
+  const onScreen = wScr.x >= minX && wScr.x <= maxX && wScr.y >= minY && wScr.y <= maxY;
+  let posX = wScr.x;
+  let posY = wScr.y;
+  let arrowDeg = angleDeg;
+
+  if (onScreen) {
+    // Hover neatly above the visible 3D waypoint beacon with a downward pointer
+    posX = Math.max(minX, Math.min(maxX, wScr.x));
+    posY = Math.max(minY, Math.min(maxY, wScr.y - 26));
+    arrowDeg = 90;
+  } else {
+    // Clamp along ray from player's screen position to the safe perimeter box
+    const ox = Math.max(minX + 16, Math.min(maxX - 16, pScr.x));
+    const oy = Math.max(minY + 16, Math.min(maxY - 16, pScr.y));
+    const dx = wScr.x - ox;
+    const dy = wScr.y - oy;
+    let tx = Infinity;
+    let ty = Infinity;
+    if (dx > 0.001) tx = (maxX - ox) / dx;
+    else if (dx < -0.001) tx = (minX - ox) / dx;
+    if (dy > 0.001) ty = (maxY - oy) / dy;
+    else if (dy < -0.001) ty = (minY - oy) / dy;
+    const tHit = Math.max(0, Math.min(1, Math.min(tx, ty)));
+    posX = ox + dx * tHit;
+    posY = oy + dy * tHit;
+    arrowDeg = Math.atan2(dy, dx) * (180 / Math.PI);
+  }
+
+  const accentCls = accent === 'crimson' ? ' crimson' : accent === 'cyan' ? ' cyan' : '';
+  const wantClass = `waypoint-nav show${accentCls}`;
+  if (waypointNavEl.className !== wantClass) waypointNavEl.className = wantClass;
+  waypointNavEl.style.left = `${posX.toFixed(1)}px`;
+  waypointNavEl.style.top = `${posY.toFixed(1)}px`;
+  wnArrowSvg.style.transform = `rotate(${arrowDeg.toFixed(1)}deg)`;
+  if (wnLabelEl.textContent !== label) wnLabelEl.textContent = label;
+  if (wnDistEl.textContent !== distStr) wnDistEl.textContent = distStr;
 }
 
 requestAnimationFrame(tick);

@@ -203,14 +203,24 @@ function toggleSoundWithUI(): void {
   toast(muted ? '🔇 Audio muted (press [M] or tap 🔇 to unmute).' : '🔊 Web Audio combat & ambient sound enabled!');
 }
 
-// Automatically unlock Web Audio on the very first tap, click, or keypress (desktop & mobile)
-const unlockAudioOnce = () => {
-  soundFX.unlock();
-  syncAmbientSound();
-  syncSoundToggleButtons();
+// Reliably unlock & resume Web Audio on iPhone / iOS Safari (touchend & click are required user gestures; also recovers after app switching!)
+const ensureAudioUnlocked = () => {
+  if (!soundFX.isRunning) {
+    soundFX.unlock();
+    syncAmbientSound();
+    syncSoundToggleButtons();
+  }
 };
-window.addEventListener('pointerdown', unlockAudioOnce, { once: true, passive: true });
-window.addEventListener('keydown', unlockAudioOnce, { once: true, passive: true });
+window.addEventListener('touchstart', ensureAudioUnlocked, { passive: true });
+window.addEventListener('touchend', ensureAudioUnlocked, { passive: true });
+window.addEventListener('click', ensureAudioUnlocked, { passive: true });
+window.addEventListener('keydown', ensureAudioUnlocked, { passive: true });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !soundFX.isMuted) {
+    soundFX.unlock();
+    syncAmbientSound();
+  }
+});
 
 function getActiveWeapon() {
   return WEAPONS.find(w => w.id === state.activeWeaponId) ?? WEAPONS[0];

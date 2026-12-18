@@ -9,6 +9,9 @@ import type { EnemyKind, MoveCategory, MoveFxStyle, WeaponFxStyle } from '../gam
 
 export type AmbientSceneMode = 'outdoors_calm' | 'outdoors_rain' | 'interior' | 'battle';
 
+// Tiny 44-byte valid silent PCM WAV to wake iOS Safari's hardware playback channel
+const SILENT_WAV_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -17,8 +20,10 @@ export class SoundEngine {
   private noiseBuffer: AudioBuffer | null = null;
 
   private muted = false;
-  private volume = 0.72;
+  private volume = 0.78;
   private unlocked = false;
+  private iosAudioPrimed = false;
+  private iosUnlockerEl: HTMLAudioElement | null = null;
 
   // Ambient continuous nodes
   private ambMode: AmbientSceneMode = 'outdoors_calm';
@@ -43,11 +48,73 @@ export class SoundEngine {
     return this.muted;
   }
 
-  /** Must be called on any user gesture (pointerdown / keydown) to unlock Web Audio */
+  get isRunning(): boolean {
+    return !!this.ctx && this.ctx.state === 'running';
+  }
+
+  /**
+   * Primes iOS Safari's media playback channel so Web Audio plays even when the
+   * iPhone hardware Silent Switch is toggled on (iOS 17+ AudioSession API + inline WAV).
+   */
+  private primeIosAudioRoute(): void {
+    try {
+      const nav = navigator as unknown as { audioSession?: { type: string } };
+      if (nav.audioSession && nav.audioSession.type !== 'playback') {
+        nav.audioSession.type = 'playback';
+      }
+    } catch {
+      // ignore on browsers without navigator.audioSession
+    }
+
+    if (this.iosAudioPrimed) return;
+    try {
+      if (!this.iosUnlockerEl) {
+        const a = document.createElement('audio');
+        a.setAttribute('playsinline', '');
+        a.setAttribute('webkit-playsinline', '');
+        a.preload = 'auto';
+        a.src = SILENT_WAV_URI;
+        a.volume = 0.01;
+        this.iosUnlockerEl = a;
+      }
+      const p = this.iosUnlockerEl.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          this.iosAudioPrimed = true;
+          this.iosUnlockerEl?.pause();
+        }).catch(() => {
+          // Will retry on next touchend/click gesture
+        });
+      } else {
+        this.iosAudioPrimed = true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private playSilentWebAudioTick(ctx: AudioContext): void {
+    try {
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // ignore
+    }
+  }
+
+  /** Must be called synchronously inside touchstart/touchend/click/keydown on iOS Safari */
   unlock(): void {
+    this.primeIosAudioRoute();
+
     if (this.unlocked && this.ctx) {
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+      if (this.ctx.state !== 'running') {
+        this.playSilentWebAudioTick(this.ctx);
+        this.ctx.resume().then(() => {
+          this.setAmbientMode(this.ambMode);
+        }).catch(() => {});
       }
       return;
     }
@@ -61,7 +128,7 @@ export class SoundEngine {
       this.masterGain.connect(this.ctx.destination);
 
       this.sfxGain = this.ctx.createGain();
-      this.sfxGain.gain.value = 0.92;
+      this.sfxGain.gain.value = 0.96;
       this.sfxGain.connect(this.masterGain);
 
       this.ambGain = this.ctx.createGain();
@@ -71,8 +138,12 @@ export class SoundEngine {
       this.noiseBuffer = this.createNoiseBuffer(this.ctx, 2.5);
       this.initAmbientBed();
       this.unlocked = true;
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+
+      this.playSilentWebAudioTick(this.ctx);
+      if (this.ctx.state !== 'running') {
+        this.ctx.resume().then(() => {
+          this.setAmbientMode(this.ambMode);
+        }).catch(() => {});
       }
       this.setAmbientMode(this.ambMode);
     } catch {
@@ -99,7 +170,7 @@ export class SoundEngine {
     if (this.muted) return null;
     if (!this.ctx) this.unlock();
     if (!this.ctx || !this.sfxGain) return null;
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state !== 'running') {
       void this.ctx.resume();
     }
     return this.ctx;

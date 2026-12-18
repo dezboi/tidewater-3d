@@ -316,6 +316,15 @@ function startTurnBattle(enemyDef: EnemySpawnDef | BattleEnemySpec, isSparring =
           jobKills += 1;
           const req = activeJobNow.bountyTargetCount ?? 2;
           toast(`🏆 Victory vs ${spec.name}! +${spec.rewardCr} CR · Bounty ${Math.min(jobKills, req)}/${req} · 45s calm patrol cooldown.`);
+          if (jobKills === req) {
+            soundFX.playObjectiveUpdate();
+            showMissionFlash({
+              kicker: '🎯 BOUNTY QUOTA CLEARED',
+              title: activeJobNow.title,
+              detail: `All ${req}/${req} hostiles neutralized — Return to ${activeJobNow.toName} to collect payout!`,
+              accent: 'cyan'
+            });
+          }
         } else {
           toast(`🏆 Victory vs ${spec.name}! +${spec.rewardCr} CR bounty · 45s peaceful travel window.`);
         }
@@ -774,7 +783,7 @@ function autoSave(): void {
   writeSlot('autosave', snapshotState('Auto-Save'));
 }
 
-// --- Toast Feed ---
+// --- Toast Feed & High-Visibility Mission Complete Flash Banner ---
 const toasts: string[] = [];
 function toast(msg: string): void {
   toasts.push(msg);
@@ -785,6 +794,131 @@ function toast(msg: string): void {
     toasts.shift();
     el.innerHTML = toasts.map(t => `<div class="toast">${t}</div>`).join('');
   }, 4000);
+}
+
+const missionFlashEl = document.getElementById('mission-flash')!;
+let missionFlashTimeout = 0;
+let lastDeliveredBanner: { title: string; payout: string; detail: string; at: number } | null = null;
+missionFlashEl.addEventListener('click', () => {
+  missionFlashEl.classList.remove('show');
+  window.clearTimeout(missionFlashTimeout);
+});
+
+function showMissionFlash(opts: {
+  kicker: string;
+  title: string;
+  payout?: string;
+  detail: string;
+  accent?: 'gold' | 'cyan';
+}): void {
+  const isCyan = opts.accent === 'cyan';
+  missionFlashEl.innerHTML = `
+    <div class="mf-card ${isCyan ? 'cyan' : ''}">
+      <div class="mf-kicker">${opts.kicker}</div>
+      <div class="mf-title">${opts.title}</div>
+      <div class="mf-detail">
+        ${opts.payout ? `<span class="mf-payout">${opts.payout}</span>` : ''}
+        <span>${opts.detail}</span>
+      </div>
+    </div>
+  `;
+  missionFlashEl.classList.remove('show');
+  void missionFlashEl.offsetWidth; // restart pop animation cleanly
+  missionFlashEl.classList.add('show');
+
+  if (!isCyan) {
+    document.body.classList.remove('mission-pulse');
+    void document.body.offsetWidth;
+    document.body.classList.add('mission-pulse');
+    window.setTimeout(() => document.body.classList.remove('mission-pulse'), 900);
+  }
+
+  window.clearTimeout(missionFlashTimeout);
+  missionFlashTimeout = window.setTimeout(() => {
+    missionFlashEl.classList.remove('show');
+  }, 4800);
+}
+
+function checkAndDeliverJobAtTerminal(term: (typeof world.terminals)[number]): void {
+  const job = JOB_TEMPLATES.find(j => j.id === state.activeJobId);
+  if (!job) return;
+
+  // Multi-stop courier chain leg check
+  if (job.kind === 'chain' && job.stops && jobStopIndex < job.stops.length - 1) {
+    const curStop = job.stops[jobStopIndex];
+    if (curStop.targetTerminal === term.id) {
+      jobStopIndex += 1;
+      const nextStop = job.stops[jobStopIndex];
+      soundFX.playObjectiveUpdate();
+      showMissionFlash({
+        kicker: `✓ CHAIN LEG ${jobStopIndex}/${job.stops.length} CLEARED`,
+        title: job.title,
+        detail: `Next stop → ${nextStop.name}`,
+        accent: 'cyan'
+      });
+      toast(`✓ Chain Leg ${jobStopIndex}/${job.stops.length} Cleared! Next stop → ${nextStop.name}`);
+      autoSave();
+      updateHUD();
+      return;
+    }
+  }
+
+  const readyToDeliver =
+    job.targetTerminal === term.id &&
+    (job.kind !== 'salvage' || salvageCollected) &&
+    (job.kind !== 'bounty' || jobKills >= (job.bountyTargetCount ?? 2)) &&
+    (job.kind !== 'chain' || !job.stops || jobStopIndex >= job.stops.length - 1);
+
+  if (readyToDeliver) {
+    let bonus = 0;
+    let bonusNote = '';
+    if (job.kind === 'timed' && jobTimer > 0) {
+      bonus = job.speedBonus ?? 65;
+      bonusNote = `+${bonus} CR Hot-Delivery Tip`;
+    } else if (job.kind === 'fragile') {
+      if (jobIntegrity >= 90) {
+        bonus = job.pristineBonus ?? 85;
+        bonusNote = `+${bonus} CR Pristine Cargo Bonus`;
+      } else {
+        bonusNote = `Integrity ${jobIntegrity}%`;
+      }
+    }
+    const basePay = Math.round(job.reward * getPayMult(job) * (job.kind === 'fragile' ? Math.max(0.55, jobIntegrity / 100) : 1));
+    const payout = basePay + bonus;
+    state.credits += payout;
+    state.completedJobs += 1;
+    state.activeJobId = null;
+    jobTimer = 0;
+    jobIntegrity = 100;
+    jobStopIndex = 0;
+    jobKills = 0;
+    salvageCollected = false;
+
+    const facDef = job.faction ? FACTIONS.find(f => f.id === job.faction) : null;
+    const repDetail = facDef && job.repReward ? `${facDef.shortName} +${job.repReward}` : '';
+    const detailParts = [bonusNote, repDetail, `Total Completed: ${state.completedJobs}`].filter(Boolean);
+    const payoutStr = `+${payout.toLocaleString()} CR`;
+    const detailStr = detailParts.join(' · ');
+
+    lastDeliveredBanner = { title: job.title, payout: payoutStr, detail: detailStr, at: Date.now() };
+    soundFX.playMissionComplete();
+    showMissionFlash({
+      kicker: '★ MISSION COMPLETE ★',
+      title: job.title,
+      payout: payoutStr,
+      detail: detailStr,
+      accent: 'gold'
+    });
+    toast(`✓ Contract Complete: "${job.title}" (+${payout} CR)${bonusNote ? ` (${bonusNote})` : ''}`);
+    if (job.faction && job.repReward) adjustFactionRep(job.faction, job.repReward);
+    if (job.rivalFaction && job.rivalRepDelta) adjustFactionRep(job.rivalFaction, job.rivalRepDelta);
+    autoSave();
+    updateHUD();
+  } else if (job.kind === 'salvage' && job.targetTerminal === term.id && !salvageCollected) {
+    toast(`📦 Retrieve the ${job.salvagePos?.label ?? 'Salvage Pod'} first (follow the golden beacon)!`);
+  } else if (job.kind === 'bounty' && job.targetTerminal === term.id && jobKills < (job.bountyTargetCount ?? 2)) {
+    toast(`🎯 Bounty progress: ${jobKills}/${job.bountyTargetCount ?? 2} hostiles neutralized!`);
+  }
 }
 
 type NearbyItem =
@@ -902,6 +1036,13 @@ function triggerInteract(): void {
 
   if (nearest.kind === 'salvage') {
     salvageCollected = true;
+    soundFX.playObjectiveUpdate();
+    showMissionFlash({
+      kicker: '📦 SALVAGE POD RECOVERED',
+      title: nearest.job.title,
+      detail: `Deliver ${nearest.job.salvagePos?.label ?? 'Salvage Pod'} → ${nearest.job.toName}`,
+      accent: 'cyan'
+    });
     toast(`📦 Recovered ${nearest.job.salvagePos?.label ?? 'Salvage Pod'}! Deliver it to ${nearest.job.toName}.`);
     updateHUD();
     return;
@@ -956,16 +1097,22 @@ function triggerInteract(): void {
       return;
     }
     if (act === 'pod_terminal') {
-      openTerminalModal(world.terminals.find(t => t.id === 'term_sleep') ?? world.terminals[0]);
+      const term = world.terminals.find(t => t.id === 'term_sleep') ?? world.terminals[0];
+      checkAndDeliverJobAtTerminal(term);
+      openTerminalModal(term);
       return;
     }
     if (act === 'garage_bay') {
-      openTerminalModal(world.terminals.find(t => t.id === 'term_tidewater') ?? world.terminals[0]);
+      const term = world.terminals.find(t => t.id === 'term_tidewater') ?? world.terminals[0];
+      checkAndDeliverJobAtTerminal(term);
+      openTerminalModal(term);
       return;
     }
     if (act === 'exchange') {
       const targetId = activeInteriorId === 'spaceport_concourse' ? 'term_vespera_spaceport' : 'term_bluffs';
-      openTerminalModal(world.terminals.find(t => t.id === targetId) ?? world.terminals[0]);
+      const term = world.terminals.find(t => t.id === targetId) ?? world.terminals[0];
+      checkAndDeliverJobAtTerminal(term);
+      openTerminalModal(term);
       return;
     }
     if (act === 'shuttle_cockpit') { openShuttleCockpitModal(); return; }
@@ -1029,60 +1176,7 @@ function triggerInteract(): void {
   }
   if (nearest.kind === 'terminal') {
     const term = nearest.obj;
-    const job = JOB_TEMPLATES.find(j => j.id === state.activeJobId);
-    if (job) {
-      // Multi-stop courier chain check
-      if (job.kind === 'chain' && job.stops && jobStopIndex < job.stops.length - 1) {
-        const curStop = job.stops[jobStopIndex];
-        if (curStop.targetTerminal === term.id) {
-          jobStopIndex += 1;
-          const nextStop = job.stops[jobStopIndex];
-          toast(`✓ Chain Leg ${jobStopIndex}/${job.stops.length} Cleared! Next stop → ${nextStop.name}`);
-          autoSave(); updateHUD();
-          openTerminalModal(term);
-          return;
-        }
-      }
-      const readyToDeliver =
-        job.targetTerminal === term.id &&
-        (job.kind !== 'salvage' || salvageCollected) &&
-        (job.kind !== 'bounty' || jobKills >= (job.bountyTargetCount ?? 2)) &&
-        (job.kind !== 'chain' || !job.stops || jobStopIndex >= job.stops.length - 1);
-
-      if (readyToDeliver) {
-        let bonus = 0;
-        let bonusNote = '';
-        if (job.kind === 'timed' && jobTimer > 0) {
-          bonus = job.speedBonus ?? 65;
-          bonusNote = ` (+${bonus} CR Hot-Delivery Tip!)`;
-        } else if (job.kind === 'fragile') {
-          if (jobIntegrity >= 90) {
-            bonus = job.pristineBonus ?? 85;
-            bonusNote = ` (+${bonus} CR Pristine Cargo Bonus!)`;
-          } else {
-            bonusNote = ` (Integrity ${jobIntegrity}%)`;
-          }
-        }
-        const basePay = Math.round(job.reward * getPayMult(job) * (job.kind === 'fragile' ? Math.max(0.55, jobIntegrity / 100) : 1));
-        const payout = basePay + bonus;
-        state.credits += payout;
-        state.completedJobs += 1;
-        state.activeJobId = null;
-        jobTimer = 0;
-        jobIntegrity = 100;
-        jobStopIndex = 0;
-        jobKills = 0;
-        salvageCollected = false;
-        toast(`✓ Contract Complete: "${job.title}" (+${payout} CR)${bonusNote}`);
-        if (job.faction && job.repReward) adjustFactionRep(job.faction, job.repReward);
-        if (job.rivalFaction && job.rivalRepDelta) adjustFactionRep(job.rivalFaction, job.rivalRepDelta);
-        autoSave();
-      } else if (job.kind === 'salvage' && job.targetTerminal === term.id && !salvageCollected) {
-        toast(`📦 Retrieve the ${job.salvagePos?.label ?? 'Salvage Pod'} first (follow the golden beacon)!`);
-      } else if (job.kind === 'bounty' && job.targetTerminal === term.id && jobKills < (job.bountyTargetCount ?? 2)) {
-        toast(`🎯 Bounty progress: ${jobKills}/${job.bountyTargetCount ?? 2} hostiles neutralized!`);
-      }
-    }
+    checkAndDeliverJobAtTerminal(term);
     openTerminalModal(term);
     updateHUD();
   }
@@ -1094,6 +1188,7 @@ const modalCard = document.getElementById('modal-card')!;
 
 function closeModal(): void {
   modalBackdrop.classList.remove('open');
+  lastDeliveredBanner = null;
 }
 
 function openTerminalModal(term: (typeof world.terminals)[number]): void {
@@ -1166,12 +1261,25 @@ function openTerminalModal(term: (typeof world.terminals)[number]): void {
     </div>`;
   }).join('');
 
+  const showDelivered = lastDeliveredBanner && Date.now() - lastDeliveredBanner.at < 8000;
+  const deliveredHtml = showDelivered ? `
+    <div class="modal-complete-strip">
+      <div>
+        <div class="mcs-kicker">★ MISSION COMPLETE · CONTRACT PAID</div>
+        <div class="mcs-title">${lastDeliveredBanner!.title}</div>
+        <div class="mcs-sub">${lastDeliveredBanner!.detail}</div>
+      </div>
+      <div class="mcs-pay">${lastDeliveredBanner!.payout}</div>
+    </div>
+  ` : '';
+
   modalCard.innerHTML = `
     <div class="modal-hdr">
       <div><div class="kicker">${isVesperaSpaceport ? 'VESPERA BEACH ORBITAL SPACEPORT' : isBluffs ? 'DIRECTORATE EXCHANGE NETWORK' : 'STELLA BEACH TERMINAL'}</div><div class="m-title">${term.name}</div></div>
       <button class="close-btn" id="m-close">✕</button>
     </div>
     <div class="modal-body">
+      ${deliveredHtml}
       <div class="sec-title">CONTRACTS, BOUNTIES &amp; SMUGGLING</div>${jobsHtml}
       <div class="sec-title" style="margin-top:12px;">ARMORY, MED-STIMS &amp; CHASSIS REPAIR (MILESTONE 3.5)</div>${armoryHtml}
       <div class="sec-title" style="margin-top:12px;">ORE &amp; REFINED INGOT MARKET ${sellMult > 1.01 ? `(+${Math.round((sellMult - 1) * 100)}% BONUS)` : ''}</div>${marketHtml}

@@ -664,6 +664,24 @@ export class SoundEngine {
     }
   }
 
+  playMissionComplete(): void {
+    // Celebratory cyberpunk contract-cleared chord + shimmering credit deposit!
+    const chord = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    chord.forEach((n, i) => {
+      this.tone('triangle', n, n * 1.006, 0.34 + i * 0.04, 0.22, i * 0.075);
+      this.tone('sine', n * 0.5, n * 0.5, 0.32, 0.14, i * 0.075);
+    });
+    // Crisp metallic credit-deposit shimmer at the peak
+    this.tone('sine', 1567.98, 2093.0, 0.24, 0.16, 0.34);
+    this.tone('sine', 2093.0, 2637.0, 0.28, 0.14, 0.42);
+  }
+
+  playObjectiveUpdate(): void {
+    // Crisp ascending two-note confirmation chime for chain legs, salvage pods, & bounty milestones
+    this.tone('triangle', 587.33, 880, 0.18, 0.18, 0);
+    this.tone('sine', 880, 1174.66, 0.24, 0.18, 0.09);
+  }
+
   playFootstep(onStairs: boolean, indoor: boolean): void {
     const freq = indoor ? 360 : onStairs ? 620 : 460;
     this.noiseBurst(0.038, 0.09, 'bandpass', freq, freq * 0.6, 1.4);
